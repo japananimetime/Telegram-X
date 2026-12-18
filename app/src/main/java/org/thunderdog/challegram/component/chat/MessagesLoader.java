@@ -112,6 +112,9 @@ public class MessagesLoader implements Client.ResultHandler {
   private @Nullable ThreadInfo messageThread;
   private @Nullable TdApi.MessageTopic topicId;
   private boolean retriedTopicFromEnd; // one-shot fallback for empty positioned initial loads
+  // Newest known message of the opened forum topic (0 = unknown). chat.lastMessage belongs to
+  // whichever topic was written to last, so it cannot tell whether this topic's end is reached.
+  private volatile long forumTopicLastMessageId;
 
   private Tdlib.CancellableResultHandler<TdApi.SponsoredMessages> sponsoredResultHandler;
   private final MessagesSearchManagerMiddleware searchManagerMiddleware;
@@ -155,11 +158,41 @@ public class MessagesLoader implements Client.ResultHandler {
     this.messageThread = messageThread;
     this.topicId = topicId;
     this.retriedTopicFromEnd = false;
+    this.forumTopicLastMessageId = 0;
     this.specialMode = mode;
     this.searchFilter = filter;
     this.messageSource = newMessageSource();
     recycleMessageViewer();
     this.viewport = tdlib.messageViewer().createViewport(messageSource, manager.controller());
+    requestForumTopicLastMessage();
+  }
+
+  private boolean isForumTopic () {
+    return messageThread == null && topicId != null && topicId.getConstructor() == TdApi.MessageTopicForum.CONSTRUCTOR;
+  }
+
+  private void requestForumTopicLastMessage () {
+    if (chat == null || !isForumTopic())
+      return;
+    final long chatId = chat.id;
+    final TdApi.MessageTopic requestedTopicId = topicId;
+    tdlib.send(new TdApi.GetForumTopic(chatId, ((TdApi.MessageTopicForum) requestedTopicId).forumTopicId), (forumTopic, error) -> {
+      if (forumTopic == null || forumTopic.lastMessage == null)
+        return;
+      long lastMessageId = forumTopic.lastMessage.id;
+      UI.post(() -> {
+        if (topicId == requestedTopicId && getChatId() == chatId) {
+          updateForumTopicLastMessageId(lastMessageId);
+          manager.checkScrollToBottomButton();
+        }
+      });
+    });
+  }
+
+  public void updateForumTopicLastMessageId (long messageId) {
+    if (isForumTopic() && messageId > forumTopicLastMessageId) {
+      forumTopicLastMessageId = messageId;
+    }
   }
 
   private void recycleMessageViewer () {
@@ -1866,6 +1899,10 @@ public class MessagesLoader implements Client.ResultHandler {
             return true;
           }
         } else if (chat != null) {
+          long forumTopicLastMessageId = this.forumTopicLastMessageId;
+          if (forumTopicLastMessageId != 0 && messageId.getMessageId() >= forumTopicLastMessageId) {
+            return true;
+          }
           if (chat.lastMessage != null && messageId.getMessageId() >= chat.lastMessage.id) {
             return true;
           }

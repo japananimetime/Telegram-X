@@ -1967,6 +1967,8 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
     ThreadInfo messageThread = loader.getMessageThread();
     if (messageThread != null) {
       messageThread.updateNewMessage(message);
+    } else if (!message.isScheduled()) {
+      loader.updateForumTopicLastMessageId(message.getBiggestId());
     }
     if (!message.isOutgoing()) {
       controller.checkSwitchPm(message.getMessage());
