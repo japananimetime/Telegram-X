@@ -2130,6 +2130,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       if (isNewer) {
         // Update lastMessage
         foundTopic.lastMessage = message;
+        advanceTopicOrder(foundTopic, message);
 
         // If message is unread, increment unread count
         if (!message.isOutgoing && message.id > foundTopic.lastReadInboxMessageId) {
@@ -2143,6 +2144,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
           if (topic.info.forumTopicId == finalTopicId) {
             if (topic.lastMessage == null || message.id > topic.lastMessage.id) {
               topic.lastMessage = message;
+              advanceTopicOrder(topic, message);
               if (!message.isOutgoing && message.id > topic.lastReadInboxMessageId) {
                 topic.unreadCount++;
               }
@@ -2150,9 +2152,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
             break;
           }
         }
+        resortTopicList(allTopics);
       }
 
-      // Resort topics: pinned first, then by lastMessage date
+      // Resort topics: pinned first, then by order
       resortTopics();
 
       // Update cache
@@ -2248,6 +2251,17 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   private void resortTopics () {
     resortTopicList(topics);
+  }
+
+  // updateForumTopic doesn't carry `order`, so a new message would otherwise leave the
+  // topic where it was until the list is reloaded (#1103). Mirrors TDLib's
+  // ForumTopic::get_forum_topic_order -> DialogDate::get_dialog_order:
+  // (date << 32) + server message id. Never lowers the order (a newer draft may own it).
+  private static void advanceTopicOrder (TdApi.ForumTopic topic, TdApi.Message message) {
+    long order = ((long) message.date << 32) + (message.id >> 20);
+    if (order > topic.order) {
+      topic.order = order;
+    }
   }
 
   private static void resortTopicList (List<TdApi.ForumTopic> topics) {
