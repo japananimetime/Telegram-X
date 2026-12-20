@@ -24,7 +24,7 @@ import androidx.annotation.Nullable;
  * {@code Intent} returned from {@code MediaProjectionManager.createScreenCaptureIntent()}
  * via {@code startActivityForResult}. That result is delivered to
  * {@code BaseActivity.onActivityResult}, which stores it here; the Java
- * {@link org.telegram.messenger.voip.VideoCameraCapturer} (constructed on the native
+ * {@link org.telegram.messenger.voip.VideoCapturerDevice} (constructed on the native
  * VoIP thread when a screencast capturer is created) reads it back to build the
  * screen capturer.
  *

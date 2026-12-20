@@ -98,7 +98,7 @@ namespace {
     // owning shared_ptr for each remote tile must outlive the instance — keep them
     // here for the lifetime of the call (cleared per-endpoint on remove, and all at
     // once when the context is destroyed, BEFORE `instance` below tears down).
-    std::map<std::string, std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>> incomingVideoSinks;
+    std::map<std::string, std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>>> incomingVideoSinks;
     std::unique_ptr<tgcalls::GroupInstanceInterface> instance;
 
     // Runs act on the Java handle, guarding against teardown racing the callback.
@@ -171,7 +171,7 @@ JNI_OBJECT_FUNC(jlong, voip_GroupCallInstance, newInstance, jboolean muted, jboo
   };
 
   context->instance = std::make_unique<tgcalls::GroupInstanceCustomImpl>(std::move(descriptor));
-  context->instance->setConnectionMode(tgcalls::GroupConnectionMode::GroupConnectionModeRtc, true, false);
+  context->instance->setConnectionMode(tgcalls::GroupConnectionMode::GroupConnectionModeRtc);
   context->instance->setIsMuted(muted == JNI_TRUE);
 
   return jni::ptr_to_jlong(context);
@@ -247,7 +247,9 @@ JNI_OBJECT_FUNC(jlong, voip_GroupCallInstance, nativeCreateVideoCapturer, jstrin
   bool isScreencast = jIsScreencast == JNI_TRUE;
 
   auto *captureContext = new VideoCaptureContext();
-  captureContext->platformContext = std::make_shared<tgcalls::AndroidContext>(env);
+  // The context creates the Java org.telegram.messenger.voip.VideoCapturerDevice, which is told
+  // here whether it captures the screen or a camera. It needs neither Java call instance.
+  captureContext->platformContext = std::make_shared<tgcalls::AndroidContext>(env, nullptr, nullptr, isScreencast);
   captureContext->capture = tgcalls::VideoCaptureInterface::Create(
     tgcalls::StaticThreads::getThreads(),
     deviceId,
@@ -265,7 +267,7 @@ JNI_OBJECT_FUNC(jlong, voip_GroupCallInstance, nativeCreateVideoCapturer, jstrin
 //
 // We deliberately do NOT use VideoCaptureInterface::switchToDevice() here. On Android that
 // tears down and RECREATES the native VideoCameraCapturer, which re-invokes Java init() on the
-// SAME (per-context) singleton org.telegram.messenger.voip.VideoCameraCapturer object without
+// SAME (per-context) singleton org.telegram.messenger.voip.VideoCapturerDevice object without
 // first disposing the previous camera — leaking the old Camera2Capturer/SurfaceTextureHelper and
 // leaving the old camera still feeding the source, so the switch never visibly takes. Instead we
 // call the Java capturer's switchCamera(boolean) directly, which switches in-place on the live
@@ -314,7 +316,7 @@ JNI_OBJECT_FUNC(void, voip_GroupCallInstance, nativeSetVideoCaptureLocalOutput, 
     captureContext->capture->setOutput(nullptr);
     return;
   }
-  std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
+  std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
     webrtc::JavaToNativeVideoSink(env, jSink);
   captureContext->capture->setOutput(sink);
 }
@@ -347,7 +349,7 @@ JNI_OBJECT_FUNC(void, voip_GroupCallInstance, nativeAddIncomingVideoOutput, jlon
     return;
   }
   std::string endpointId = jni::from_jstring(env, jEndpointId);
-  std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
+  std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
     webrtc::JavaToNativeVideoSink(env, jSink);
   // Guard the owned-sink map with the same mutex callOnJava uses, so the
   // shared_ptr lifetime is safe against concurrent remove/stop.

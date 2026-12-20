@@ -824,7 +824,7 @@ public class TGCallService extends Service implements
     if (wasScreencast) {
       // Leaving the screencast (switch to camera or off): stop listening for its teardown and
       // drop the stale projection permission token so a later capture can't reuse it.
-      org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(null);
+      org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(null);
       VoIPScreenCapture.clear();
     }
     if (enabled) {
@@ -869,8 +869,8 @@ public class TGCallService extends Service implements
       // Register the teardown callback (system-revoke / start-failure) before starting. For 1:1
       // calls the started-callback is a no-op (no server-side presentation handshake to defer —
       // the screencast is just attached to the existing call); only the unavailable path matters.
-      org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(
-        new org.telegram.messenger.voip.VideoCameraCapturer.ScreencastStateCallback() {
+      org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(
+        new org.telegram.messenger.voip.VideoCapturerDevice.ScreencastStateCallback() {
           @Override
           public void onScreencastStarted () { }
 
@@ -883,7 +883,7 @@ public class TGCallService extends Service implements
       // Reconcile: if creation failed, the capturer's failure path already cleared things; drop
       // the FGS type back and report failure so we don't pretend screen sharing is live.
       if (!tgcalls.isScreenSharing()) {
-        org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(null);
+        org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(null);
         VoIPScreenCapture.clear();
         updateScreenSharingForegroundType(false);
         notifyVideoStateChanged();
@@ -892,7 +892,7 @@ public class TGCallService extends Service implements
       notifyVideoStateChanged();
       return true;
     } else {
-      org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(null);
+      org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(null);
       tgcalls.disableOutgoingVideo();
       VoIPScreenCapture.clear();
       // Drop the projection FGS type once screen sharing stops.
@@ -905,7 +905,7 @@ public class TGCallService extends Service implements
   /**
    * Drives screen-share teardown when the source becomes unavailable below the controller layer
    * (system revoked the projection, or the screencast capturer failed to start). Invoked on the
-   * main thread by {@link org.telegram.messenger.voip.VideoCameraCapturer}.
+   * main thread by {@link org.telegram.messenger.voip.VideoCapturerDevice}.
    */
   private void onScreencastUnavailable () {
     if (tgcalls != null && tgcalls.isScreenSharing()) {

@@ -302,8 +302,8 @@ public class GroupCallManager implements GroupCallInstance.Listener {
     // Register the started/teardown callbacks BEFORE the capturer comes up:
     //   - onScreencastStarted  → startCapture succeeded; only THEN announce the handshake.
     //   - onScreencastUnavailable → start failed / system revoked; tear down (never announced).
-    org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(
-      new org.telegram.messenger.voip.VideoCameraCapturer.ScreencastStateCallback() {
+    org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(
+      new org.telegram.messenger.voip.VideoCapturerDevice.ScreencastStateCallback() {
         @Override
         public void onScreencastStarted () {
           GroupCallManager.this.onScreencastStarted(presentation);
@@ -356,7 +356,7 @@ public class GroupCallManager implements GroupCallInstance.Listener {
     this.screencastAnnounced = false;
     // Stop listening for this presentation's teardown and drop the stale projection token so a
     // later capture can't reuse it.
-    org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(null);
+    org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(null);
     org.thunderdog.challegram.voip.VoIPScreenCapture.clear();
     if (presentation != null) {
       presentation.stop();
@@ -368,7 +368,7 @@ public class GroupCallManager implements GroupCallInstance.Listener {
   /**
    * Drives screen-share teardown when the source becomes unavailable below the controller layer
    * (system revoked the projection, or the screencast capturer failed to start). Invoked on the
-   * main thread by {@link org.telegram.messenger.voip.VideoCameraCapturer}.
+   * main thread by {@link org.telegram.messenger.voip.VideoCapturerDevice}.
    *
    * <p>If we already announced the presentation (handshake emitted), tell TDLib to end it too via
    * {@link #stopScreenSharing()}. If we never announced (start failed before
@@ -391,7 +391,7 @@ public class GroupCallManager implements GroupCallInstance.Listener {
    * The screencast capturer actually started capturing (startCapture succeeded on the media
    * thread). Only now is it safe to announce the presentation to the server — so kick off the
    * deferred join handshake. Invoked on the main thread by
-   * {@link org.telegram.messenger.voip.VideoCameraCapturer}.
+   * {@link org.telegram.messenger.voip.VideoCapturerDevice}.
    */
   @MainThread
   private void onScreencastStarted (GroupCallInstance presentation) {

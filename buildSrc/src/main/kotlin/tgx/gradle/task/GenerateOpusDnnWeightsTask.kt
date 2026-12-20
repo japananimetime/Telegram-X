@@ -7,6 +7,7 @@ import org.gradle.process.ExecOperations
 import tgx.gradle.requireDir
 import tgx.gradle.requireFile
 import tgx.gradle.validateDir
+import java.io.File
 import javax.inject.Inject
 
 @CacheableTask
@@ -35,6 +36,17 @@ abstract class GenerateOpusDnnWeightsTask : DefaultTask() {
       "cc" to temporaryDir.resolve("write_lpcnet_weights")
     }
     exec.exec {
+      if (isWindowsHost()) {
+        // gcc.exe finds cc1.exe by itself, but cc1.exe and as.exe load the DLLs that are next to
+        // gcc.exe (libgmp, libisl, libzstd, ...) through PATH: without it gcc exits with 1 silently.
+        environment(
+          PATH,
+          arrayOf(
+            File(compiler).parentFile.absolutePath,
+            System.getenv("PATH")?.takeIf { it.isNotEmpty() }
+          ).filterNotNull().joinToString(File.pathSeparator)
+        )
+      }
       commandLine(
         compiler,
         "-DDUMP_BINARY_WEIGHTS",

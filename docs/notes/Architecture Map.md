@@ -11,7 +11,7 @@ Everything under `app/src/main/java/org/thunderdog/challegram/` (≈1,150 Java f
 | `data/` | message models `TGMessage*`, `TGChat`, `TGReaction*`, `TD.java` helpers | `TGMessageRich`, `TGMessageService` (service texts), `TGMessageInvoice` |
 | `component/chat/` | the chat screen guts: `MessagesLoader`, `MessagesSearchManager`, `ChatHeaderView`, `InputView`, `MessageView` | topic-aware loading/search/header |
 | `component/dialogs/`, `widget/` | chat list rows (`ChatView`, `BetterChatView`), `AvatarView`, `StoryBarView`, `GiftView`, `voip/` video views | |
-| `voip/` | 1:1 and group call engine bridge (`TgCallsController`, `GroupCallInstance`, `VideoCameraCapturer`, package `org.telegram.messenger.voip` required by the native ABI) | all fork-added |
+| `voip/` | 1:1 and group call engine bridge (`TgCallsController`, `GroupCallInstance`, `VideoCapturerDevice`, package `org.telegram.messenger.voip` required by the native ABI) | all fork-added |
 | `billing/` | `BillingManager` (Play Billing for Premium / Stars) | fork-added |
 | `theme/`, `tool/`, `util/` | colors, `Screen.dp`, `Lang`, text rendering `util/text/Text.java` | `EmojiBidiLegacy.kt`, `Emojis.kt`, `TopicIconModifier` |
 | `app/jni/` | native glue: `tgvoip.cpp`, `group_call.cpp`, `video_capture_context.h`, `BuildTgCalls.cmake`, `patches/` | |

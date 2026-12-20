@@ -181,12 +181,6 @@ public class GroupCallInstance {
       // Switching camera -> screen: tear down the camera capturer first.
       disableOutgoingVideo();
     }
-    // Hand off the screencast intent to the Java VideoCameraCapturer out-of-band: upstream
-    // tgcalls only passes useFrontCamera to init(), so we enqueue the flag (TRUE = screencast)
-    // IMMEDIATELY before the native create, which constructs the capturer on tgcalls' media
-    // thread. The FIFO queue keeps this correct even when a camera (main instance) and screen
-    // (presentation instance) capturer are created concurrently — see PENDING_SCREENCAST.
-    org.telegram.messenger.voip.VideoCameraCapturer.enqueueNextCaptureIsScreencast(true);
     videoCapturePtr = nativeCreateVideoCapturer("screen", true);
     if (videoCapturePtr != 0) {
       screencast = true;
@@ -218,10 +212,6 @@ public class GroupCallInstance {
       // Switching screen -> camera: tear down the screencast capturer first.
       disableOutgoingVideo();
     }
-    // Enqueue the camera flag (FALSE) right before the native create so the concurrent-capturer
-    // FIFO in VideoCameraCapturer routes THIS init() to a camera, not a screencast. See
-    // PENDING_SCREENCAST + the create→init FIFO invariant.
-    org.telegram.messenger.voip.VideoCameraCapturer.enqueueNextCaptureIsScreencast(false);
     videoCapturePtr = nativeCreateVideoCapturer(useFrontCamera ? "front" : "back", false);
     if (videoCapturePtr != 0) {
       screencast = false;
@@ -311,7 +301,7 @@ public class GroupCallInstance {
     destroyed = true;
     // Clear any stale screen-capture permission token + teardown callback so a later call
     // can't pick up this call's projection grant or fire a teardown against a dead instance.
-    org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(null);
+    org.telegram.messenger.voip.VideoCapturerDevice.setScreencastStateCallback(null);
     org.thunderdog.challegram.voip.VoIPScreenCapture.clear();
     disableOutgoingVideo();
     if (nativePtr != 0) {

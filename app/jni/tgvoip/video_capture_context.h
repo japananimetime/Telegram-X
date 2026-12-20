@@ -18,7 +18,7 @@
 //
 // Owns one camera VideoCaptureInterface plus the AndroidContext (PlatformContext)
 // it was created with. The AndroidContext instantiates the Java
-// org.telegram.messenger.voip.VideoCameraCapturer and must outlive the capturer,
+// org.telegram.messenger.voip.VideoCapturerDevice and must outlive the capturer,
 // so both are kept together and torn down in destructor order (capture first).
 
 #ifndef TGX_VIDEO_CAPTURE_CONTEXT_H

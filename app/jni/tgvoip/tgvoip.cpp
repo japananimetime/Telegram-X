@@ -420,7 +420,7 @@ struct TgCallsContext {
   std::shared_ptr<JniWrapper> javaController;
   // setIncomingVideoOutput() stores only a weak_ptr, so the owning shared_ptr
   // must outlive the instance — keep it here for the lifetime of the call.
-  std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> incomingVideoSink;
+  std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> incomingVideoSink;
 };
 
 // VideoCaptureContext (camera capturer + its PlatformContext) is defined in the
@@ -850,11 +850,11 @@ JNI_OBJECT_FUNC(void, voip_TgCallsController, destroyInstance, jlong ptr) {
 //
 // The camera capture path is: nativeCreateVideoCapturer() builds an
 // AndroidContext (PlatformContext) — which instantiates the Java
-// org.telegram.messenger.voip.VideoCameraCapturer — and a tgcalls
+// org.telegram.messenger.voip.VideoCapturerDevice — and a tgcalls
 // VideoCaptureInterface bound to it. The returned jlong owns both
 // (VideoCaptureContext). nativeSetVideoCapture() then hands the capture to the
 // running Instance. nativeSetIncomingVideoOutput() bridges an
-// org.webrtc.VideoSink to a native rtc::VideoSinkInterface and feeds it to the
+// org.webrtc.VideoSink to a native webrtc::VideoSinkInterface and feeds it to the
 // Instance (which keeps only a weak_ptr — the owning shared_ptr lives in
 // TgCallsContext::incomingVideoSink).
 
@@ -869,7 +869,9 @@ JNI_OBJECT_FUNC(jlong, voip_TgCallsController, nativeCreateVideoCapturer, jstrin
   bool isScreencast = jIsScreencast == JNI_TRUE;
 
   auto *captureContext = new VideoCaptureContext();
-  captureContext->platformContext = std::make_shared<tgcalls::AndroidContext>(env);
+  // The context creates the Java org.telegram.messenger.voip.VideoCapturerDevice, which is told
+  // here whether it captures the screen or a camera. It needs neither Java call instance.
+  captureContext->platformContext = std::make_shared<tgcalls::AndroidContext>(env, nullptr, nullptr, isScreencast);
   captureContext->capture = tgcalls::VideoCaptureInterface::Create(
     tgcalls::StaticThreads::getThreads(),
     deviceId,
@@ -886,7 +888,7 @@ JNI_OBJECT_FUNC(jlong, voip_TgCallsController, nativeCreateVideoCapturer, jstrin
 // Switches the camera (front <-> back) on an existing capturer.
 //
 // See the matching note in group_call.cpp: switchToDevice() recreates the native capturer and
-// re-runs Java init() on the same singleton VideoCameraCapturer without disposing the old camera,
+// re-runs Java init() on the same singleton VideoCapturerDevice without disposing the old camera,
 // so the switch leaks and never takes. Call the Java switchCamera(boolean) directly instead, which
 // switches in-place on the live CameraVideoCapturer.
 JNI_OBJECT_FUNC(void, voip_TgCallsController, nativeSwitchCamera, jlong capturePtr, jboolean jUseFrontCamera) {
@@ -947,12 +949,12 @@ JNI_OBJECT_FUNC(void, voip_TgCallsController, nativeSetIncomingVideoOutput, jlon
   }
   if (jSink == nullptr) {
     context->incomingVideoSink = nullptr;
-    context->tgcalls->setIncomingVideoOutput(std::weak_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>>());
+    context->tgcalls->setIncomingVideoOutput(std::weak_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>>());
     return;
   }
   // JavaToNativeVideoSink returns a unique_ptr<VideoSinkInterface<VideoFrame>>
   // wrapping the Java org.webrtc.VideoSink; promote it to shared and retain it.
-  std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
+  std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
     webrtc::JavaToNativeVideoSink(env, jSink);
   context->incomingVideoSink = sink;
   context->tgcalls->setIncomingVideoOutput(sink);
@@ -973,7 +975,7 @@ JNI_OBJECT_FUNC(void, voip_TgCallsController, nativeSetVideoCaptureLocalOutput, 
     captureContext->capture->setOutput(nullptr);
     return;
   }
-  std::shared_ptr<rtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
+  std::shared_ptr<webrtc::VideoSinkInterface<webrtc::VideoFrame>> sink =
     webrtc::JavaToNativeVideoSink(env, jSink);
   captureContext->capture->setOutput(sink);
 }

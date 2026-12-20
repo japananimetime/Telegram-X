@@ -42,8 +42,9 @@ import org.webrtc.VideoCapturer;
  *
  * <p>The package and method signatures here are dictated by the native code in
  * {@code tgcalls/platform/android/AndroidContext.cpp} and {@code VideoCameraCapturer.cpp}, which
- * resolve the class {@code org/telegram/messenger/voip/VideoCameraCapturer} and invoke
- * {@link #init(long, boolean)}, {@link #onStateChanged(long, int)},
+ * resolve the class {@code org/telegram/messenger/voip/VideoCapturerDevice}, construct it with
+ * {@link #VideoCapturerDevice(boolean)} and invoke
+ * {@link #init(long, String)}, {@link #onStateChanged(long, int)},
  * {@link #onAspectRatioRequested(float)} and {@link #onDestroy()} on it, plus the static native
  * {@link #nativeGetJavaVideoCapturerObserver(long)} (implemented in C++) to obtain the
  * {@link CapturerObserver} that bridges captured frames into the native video track source.
@@ -54,7 +55,7 @@ import org.webrtc.VideoCapturer;
  */
 @Keep
 @SuppressWarnings("unused")
-public class VideoCameraCapturer {
+public class VideoCapturerDevice {
   // Default capture geometry; tgcalls negotiates the actual stream via the aspect-ratio request.
   private static final int CAPTURE_WIDTH = 1280;
   private static final int CAPTURE_HEIGHT = 720;
@@ -81,43 +82,7 @@ public class VideoCameraCapturer {
     return rootEglBase.getEglBaseContext();
   }
 
-  private static final String TAG = "VideoCameraCapturer";
-
-  /**
-   * Out-of-band handoff queue telling each upcoming {@link #init} whether to build a
-   * {@link ScreenCapturerAndroid} (screen sharing, {@code TRUE}) or a camera capturer
-   * ({@code FALSE}).
-   *
-   * <p>Upstream tgcalls' native {@code VideoCameraCapturer.cpp} only invokes Java
-   * {@code init(long, boolean)} — it derives {@code useFrontCamera} from the deviceId and has
-   * no parameter for the screencast intent. Rather than patch the (unpushable) tgcalls
-   * submodule to add a parameter, EVERY outgoing-capturer create path enqueues its flag
-   * IMMEDIATELY before its {@code nativeCreateVideoCapturer(...)} call: camera paths enqueue
-   * {@link Boolean#FALSE}, screencast paths enqueue {@link Boolean#TRUE}.
-   *
-   * <p><b>Create→init FIFO invariant.</b> A single static {@code volatile boolean} was safe only
-   * while camera and screen were mutually exclusive; the group-screencast feature now creates a
-   * camera capturer (main instance) and a screen capturer (presentation instance) CONCURRENTLY,
-   * so a shared flag could be consumed by the wrong {@code init()} (a camera slot building a
-   * ScreenCapturerAndroid, or vice-versa, plus a stray {@code dispatchScreencastUnavailable}).
-   * A FIFO queue fixes this: creates are issued from the (UI/single) thread in order, and tgcalls
-   * posts each {@code init()} FIFO onto its single media thread, so the dequeue order matches the
-   * enqueue order — each {@code init()} consumes the flag belonging to its own create.
-   * {@link #init} dequeues the head ({@code poll()}, defaulting to {@code false} if somehow empty),
-   * so a flag can never leak into a later capture.
-   */
-  private static final java.util.concurrent.ConcurrentLinkedQueue<Boolean> PENDING_SCREENCAST =
-    new java.util.concurrent.ConcurrentLinkedQueue<>();
-
-  /**
-   * Enqueues the screencast intent for the capturer about to be created by the immediately
-   * following {@code nativeCreateVideoCapturer}. Must be called on the create flow right before
-   * the native create call; camera paths enqueue {@code false}, screencast paths {@code true}.
-   * See the create→init FIFO invariant on {@link #PENDING_SCREENCAST}.
-   */
-  public static void enqueueNextCaptureIsScreencast (boolean isScreencast) {
-    PENDING_SCREENCAST.add(isScreencast);
-  }
+  private static final String TAG = "VideoCapturerDevice";
 
   /**
    * Out-of-band handoff for screen-share teardown originating below the controller layer:
@@ -129,8 +94,7 @@ public class VideoCameraCapturer {
    * dropped, UI toggle reflected). Routed via this static field rather than a back-reference
    * because the capturer is constructed on tgcalls' media thread.
    *
-   * <p>Relies on a single outgoing screencast capturer at a time (camera/screen are mutually
-   * exclusive here), the same invariant the screencast handoff flag depends on.
+   * <p>Relies on a single outgoing screencast capturer at a time.
    */
   public interface ScreencastStateCallback {
     /**
@@ -208,7 +172,14 @@ public class VideoCameraCapturer {
   // nativeGetJavaVideoCapturerObserver to retrieve the matching native CapturerObserver.
   private long nativePtr;
 
-  public VideoCameraCapturer () {
+  // Whether this device captures the screen (ScreenCapturerAndroid) or a camera. Given by
+  // tgcalls' AndroidContext, which the JNI bridge creates per capturer
+  // (nativeCreateVideoCapturer in tgvoip.cpp / group_call.cpp).
+  private final boolean isScreencast;
+
+  @Keep
+  public VideoCapturerDevice (boolean screencast) {
+    this.isScreencast = screencast;
   }
 
   // Native: returns the org.webrtc.CapturerObserver wrapping the JavaVideoTrackSource for the
@@ -220,13 +191,10 @@ public class VideoCameraCapturer {
    * pipeline and starts streaming frames into the native observer.
    */
   @Keep
-  public void init (long ptr, boolean useFrontCamera) {
-    // Dequeue this capturer's screencast flag (see PENDING_SCREENCAST + the create→init FIFO
-    // invariant): each create enqueued exactly one flag right before its native create, and
-    // init()s run FIFO on the single media thread, so the head belongs to THIS capturer.
-    // Default false if somehow empty so we never build a screencast for a camera slot.
-    final Boolean pending = PENDING_SCREENCAST.poll();
-    final boolean isScreencast = pending != null && pending;
+  public void init (long ptr, String deviceId) {
+    // tgcalls passes the device id it was created with: "front" / "back" from the JNI bridge
+    // (empty and "default" mean the front camera, as tgcalls itself used to decide).
+    final boolean useFrontCamera = deviceId == null || deviceId.isEmpty() || "default".equals(deviceId) || "front".equals(deviceId);
 
     this.nativePtr = ptr;
     this.useFrontCamera = useFrontCamera;

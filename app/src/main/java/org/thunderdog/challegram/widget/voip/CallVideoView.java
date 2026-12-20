@@ -21,7 +21,7 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import org.telegram.messenger.voip.VideoCameraCapturer;
+import org.telegram.messenger.voip.VideoCapturerDevice;
 import org.thunderdog.challegram.Log;
 import org.thunderdog.challegram.tool.Screen;
 import org.webrtc.RendererCommon;
@@ -35,7 +35,7 @@ import me.vkryl.android.widget.FrameLayoutFix;
  * camera preview sits in a small draggable corner card.
  *
  * <p>Both renderers are initialised against the process-wide shared root EGL context
- * ({@link VideoCameraCapturer#getRootEglBaseContext()}), the SAME context the capture pipeline's
+ * ({@link VideoCapturerDevice#getRootEglBaseContext()}), the SAME context the capture pipeline's
  * {@code SurfaceTextureHelper} uses. This is REQUIRED for correctness of the local preview: local
  * frames carry an OES camera texture whose name is only valid in the capturer's GL context, so a
  * renderer in a separate (non-shared) context would render them black. The root context is
@@ -131,7 +131,7 @@ public class CallVideoView extends FrameLayoutFix {
     try {
       // Share the process-wide root EGL context (same one the capturer's SurfaceTextureHelper
       // uses) so the local OES camera-texture preview renders correctly instead of black.
-      final org.webrtc.EglBase.Context rootContext = VideoCameraCapturer.getRootEglBaseContext();
+      final org.webrtc.EglBase.Context rootContext = VideoCapturerDevice.getRootEglBaseContext();
 
       remoteRenderer.init(rootContext, null);
       remoteRenderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL);
