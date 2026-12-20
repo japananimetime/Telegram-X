@@ -2425,6 +2425,9 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
   @Override
   public void onMoreItemPressed (int id) {
+    if (forumTopic != null && onForumTopicMoreItemPressed(id)) {
+      return;
+    }
     if (tdlib.ui().processLeaveButton(this, null, getChatId(), id, null)) {
       return;
     }
@@ -4742,6 +4745,36 @@ public class MessagesController extends ViewController<MessagesController.Argume
 
     TdApi.ChatMemberStatus status = tdlib.chatStatus(chat.id);
 
+    if (forumTopic != null) {
+      // Inside a forum topic the menu is topic-scoped (#1105): whole-group actions
+      // (mute group, clear history, leave group) stay in the group profile.
+      if (!manager.isTotallyEmpty() && !messagesHidden) {
+        ids.append(R.id.btn_search);
+        strings.append(R.string.Search);
+      }
+      ids.append(R.id.btn_notifications);
+      strings.append(isForumTopicMuted() ? R.string.Unmute : R.string.Mute);
+      ids.append(R.id.btn_copyLink);
+      strings.append(R.string.CopyLink);
+      if (canManageForumTopics(status)) {
+        if (forumTopic.info.isClosed) {
+          ids.append(R.id.btn_reopenTopic);
+          strings.append(R.string.ReopenTopic);
+        } else {
+          ids.append(R.id.btn_closeTopic);
+          strings.append(R.string.CloseTopic);
+        }
+        ids.append(R.id.btn_editTopic);
+        strings.append(R.string.EditTopic);
+      }
+      if (tdlib.chatHasScheduled(chat.id)) {
+        ids.append(R.id.btn_viewScheduled);
+        strings.append(R.string.ScheduledMessages);
+      }
+      showMore(ids.get(), strings.get(), 0);
+      return;
+    }
+
     if (messageThread != null) {
       if (!manager.isTotallyEmpty() && !messagesHidden) {
         ids.append(R.id.btn_search);
@@ -4844,6 +4877,97 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
 
     showMore(ids.get(), strings.get(), 0);
+  }
+
+  // Forum topic menu (#1105)
+
+  private boolean isForumTopicMuted () {
+    return forumTopic != null && forumTopic.notificationSettings != null && forumTopic.notificationSettings.muteFor > 0;
+  }
+
+  private static boolean canManageForumTopics (@Nullable TdApi.ChatMemberStatus status) {
+    if (status == null) {
+      return false;
+    }
+    switch (status.getConstructor()) {
+      case TdApi.ChatMemberStatusCreator.CONSTRUCTOR:
+        return true;
+      case TdApi.ChatMemberStatusAdministrator.CONSTRUCTOR:
+        return ((TdApi.ChatMemberStatusAdministrator) status).rights.canManageTopics;
+      default:
+        return false;
+    }
+  }
+
+  private boolean onForumTopicMoreItemPressed (int id) {
+    final TdApi.ForumTopic topic = forumTopic;
+    if (topic == null) {
+      return false;
+    }
+    final long chatId = topic.info.chatId;
+    final int topicId = topic.info.forumTopicId;
+    if (id == R.id.btn_notifications) {
+      final int muteFor = isForumTopicMuted() ? 0 : Integer.MAX_VALUE;
+      TdApi.ChatNotificationSettings settings = new TdApi.ChatNotificationSettings();
+      settings.useDefaultMuteFor = (muteFor == 0);
+      settings.muteFor = muteFor;
+      settings.useDefaultSound = true;
+      settings.useDefaultShowPreview = true;
+      settings.useDefaultMuteStories = true;
+      settings.useDefaultStorySound = true;
+      settings.useDefaultDisablePinnedMessageNotifications = true;
+      settings.useDefaultDisableMentionNotifications = true;
+      tdlib.client().send(new TdApi.SetForumTopicNotificationSettings(chatId, topicId, settings), result -> tdlib.ui().post(() -> {
+        if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
+          UI.showError(result);
+        } else if (forumTopic == topic) {
+          topic.notificationSettings = settings;
+        }
+      }));
+      return true;
+    } else if (id == R.id.btn_copyLink) {
+      tdlib.client().send(new TdApi.GetForumTopicLink(chatId, topicId), result -> tdlib.ui().post(() -> {
+        if (result.getConstructor() == TdApi.MessageLink.CONSTRUCTOR) {
+          UI.copyText(((TdApi.MessageLink) result).link, R.string.CopiedLink);
+        } else if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
+          UI.showError(result);
+        }
+      }));
+      return true;
+    } else if (id == R.id.btn_closeTopic || id == R.id.btn_reopenTopic) {
+      tdlib.client().send(new TdApi.ToggleForumTopicIsClosed(chatId, topicId, id == R.id.btn_closeTopic), result -> {
+        if (result.getConstructor() == TdApi.Error.CONSTRUCTOR) {
+          tdlib.ui().post(() -> UI.showError(result));
+        }
+      });
+      return true;
+    } else if (id == R.id.btn_editTopic) {
+      openInputAlert(Lang.getString(R.string.EditTopic), Lang.getString(R.string.TopicNameHint), R.string.Done, R.string.Cancel, topic.info.name, (inputView, result) -> {
+        String newName = result.trim();
+        if (newName.isEmpty() || newName.length() > 128) {
+          inputView.setInErrorState(true);
+          return false;
+        }
+        tdlib.client().send(new TdApi.EditForumTopic(chatId, topicId, newName, false, 0), result1 -> {
+          if (result1.getConstructor() == TdApi.Error.CONSTRUCTOR) {
+            tdlib.ui().post(() -> UI.showError(result1));
+          }
+        });
+        return true;
+      }, true);
+      return true;
+    }
+    return false;
+  }
+
+  @Override
+  public void onForumTopicInfoChanged (TdApi.ForumTopicInfo info) {
+    tdlib.ui().post(() -> {
+      // Keep closed state / name current so the topic menu offers the right action.
+      if (forumTopic != null && forumTopic.info.chatId == info.chatId && forumTopic.info.forumTopicId == info.forumTopicId) {
+        forumTopic.info = info;
+      }
+    });
   }
 
   // Clear history
