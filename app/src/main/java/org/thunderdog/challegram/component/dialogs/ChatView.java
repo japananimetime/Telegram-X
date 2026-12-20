@@ -450,7 +450,10 @@ public class ChatView extends BaseView implements TdlibSettingsManager.Preferenc
     requestReactionFiles();
     if (chat != null) {
       AvatarPlaceholder.Metadata avatarPlaceholder = chat.getAvatarPlaceholder();
-      if (avatarPlaceholder != null) {
+      TdApi.ChatPhotoInfo communityPhoto = chat.getCommunityPhoto();
+      if (communityPhoto != null) {
+        avatarReceiver.requestSpecific(tdlib, communityPhoto, AvatarReceiver.Options.NONE);
+      } else if (avatarPlaceholder != null) {
         avatarReceiver.requestPlaceholder(tdlib, avatarPlaceholder, AvatarReceiver.Options.SHOW_ONLINE);
       } else {
         avatarReceiver.requestChat(tdlib, chat.getChatId(), AvatarReceiver.Options.SHOW_ONLINE);

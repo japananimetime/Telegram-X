@@ -21,6 +21,7 @@ import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.Log;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 
@@ -140,6 +141,118 @@ public final class TdlibChatListSlice implements Destroyable {
     return -atIndex - 1;
   }
 
+  /**
+   * @param sourceIndex Index of the chat in the source list, which already contains it
+   */
+  @TdlibThread
+  private int findInsertIndex (Entry entry, int sourceIndex) {
+    if (followsSourceOrder()) {
+      // The slice is the source list without hidden chats, in the same order.
+      // Positions of entries may be outdated here, as source list doesn't report changes of order that keep the index
+      return sourceIndex - sourceList.countBefore(sourceIndex, hiddenChatIds);
+    }
+    return findInsertIndex(entry);
+  }
+
+  // Chats hidden from outside, e.g. chats of collapsed communities
+
+  private @Nullable long[] hiddenChatIds; // sorted
+  private boolean listReceived;
+
+  @TdlibThread
+  private boolean isHidden (long chatId) {
+    return hiddenChatIds != null && Arrays.binarySearch(hiddenChatIds, chatId) >= 0;
+  }
+
+  private boolean followsSourceOrder () {
+    return hiddenChatIds != null && filter == null && !haveCustomModifications;
+  }
+
+  /**
+   * Hides the given chats from the slice, and shows the ones that were hidden before, but are not anymore.
+   *
+   * Unlike {@link #filter}, the set may change while the slice is in use:
+   * the listener is told about each chat that disappears or appears, with the indexes it knows about.
+   *
+   * While nothing is hidden, the slice works exactly as if this method did not exist.
+   *
+   * @param sortedChatIds Sorted identifiers of chats, or null
+   */
+  @TdlibThread
+  public void setHiddenChatIds (@Nullable long[] sortedChatIds) {
+    tdlib.ensureTdlibThread();
+    if (sortedChatIds != null && sortedChatIds.length == 0) {
+      sortedChatIds = null;
+    }
+    final long[] oldChatIds = this.hiddenChatIds;
+    if (Arrays.equals(oldChatIds, sortedChatIds)) {
+      return;
+    }
+    this.hiddenChatIds = sortedChatIds;
+    if (!listReceived || isDestroyed()) {
+      // Chats are filtered when the list arrives
+      return;
+    }
+    int changeFlags = 0;
+    if (sortedChatIds != null) {
+      for (int index = filteredList.size() - 1; index >= 0; index--) {
+        final Entry entry = filteredList.get(index);
+        if (entry.keepPosition || !isHidden(entry.chat.id)) {
+          continue;
+        }
+        filteredList.remove(index);
+        if (index < displayCount) {
+          subListener.onChatRemoved(sourceList, entry.chat, index, new Tdlib.ChatChange(entry.effectivePosition, Tdlib.ChatChange.ALL));
+          displayCount--;
+          changeFlags |= ChatListListener.ChangeFlags.ITEM_REMOVED;
+        }
+      }
+    }
+    if (oldChatIds != null) {
+      final boolean followsSourceOrder = filter == null && !haveCustomModifications;
+      final List<TdlibChatList.Entry> sourceEntries = sourceList.listCopy(filter);
+      int visibleIndex = 0;
+      for (TdlibChatList.Entry sourceEntry : sourceEntries) {
+        final long chatId = sourceEntry.chat.id;
+        if (isHidden(chatId)) {
+          continue;
+        }
+        if (Arrays.binarySearch(oldChatIds, chatId) >= 0 && indexOfChat(chatId) == -1) {
+          final Entry entry = new Entry(sourceEntry.chat, sourceEntry.chatList, sourceEntry.effectivePosition, keepPositions);
+          final int atIndex = followsSourceOrder ? Math.min(visibleIndex, filteredList.size()) : findInsertIndex(entry);
+          filteredList.add(atIndex, entry);
+          if (atIndex < displayCount) {
+            subListener.onChatAdded(sourceList, entry.chat, atIndex, new Tdlib.ChatChange(entry.effectivePosition, Tdlib.ChatChange.ALL));
+            displayCount++;
+            changeFlags |= ChatListListener.ChangeFlags.ITEM_ADDED;
+          }
+        }
+        visibleIndex++;
+      }
+      if (sortedChatIds == null && followsSourceOrder && !isSameAsSource(sourceEntries)) {
+        // Must not happen. Indexes of the source list can't be used: look chats up by their identifiers instead
+        Log.e("Chat list slice differs from its source after showing hidden chats: %d vs %d", filteredList.size(), sourceEntries.size());
+        haveCustomModifications = true;
+      }
+    }
+    if (dispatchChats(changeFlags) == 0 && changeFlags != 0) {
+      subListener.onChatListChanged(sourceList, changeFlags);
+    }
+  }
+
+  @TdlibThread
+  private boolean isSameAsSource (List<TdlibChatList.Entry> sourceEntries) {
+    if (filteredList.size() != sourceEntries.size()) {
+      return false;
+    }
+    for (int index = 0; index < filteredList.size(); index++) {
+      if (filteredList.get(index).chat.id != sourceEntries.get(index).chat.id) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   public void initializeList (@NonNull ChatListListener subListener, @NonNull RunnableData<List<Entry>> subCallback, int initialChunkSize, Runnable onLoadInitialChunk) {
     if (this.listener != null)
       throw new IllegalStateException();
@@ -165,11 +278,14 @@ public final class TdlibChatListSlice implements Destroyable {
           if (!filter.accept(chat))
             return;
         }
+        if (isHidden(chat.id)) {
+          return;
+        }
         Entry entry = new Entry(chat, chatList.chatList(), changeInfo.position, keepPositions);
         final int insertIndex;
         try {
           if (needSort()) {
-            final int sortedIndex = findInsertIndex(entry);
+            final int sortedIndex = findInsertIndex(entry, originalIndex);
             filteredList.add(sortedIndex, entry);
             insertIndex = sortedIndex;
           } else {
@@ -219,7 +335,7 @@ public final class TdlibChatListSlice implements Destroyable {
           movedEntry.effectivePosition.source = changeInfo.position.source;
         }
         if (needSort) {
-          toIndex = findInsertIndex(movedEntry);
+          toIndex = findInsertIndex(movedEntry, toIndex);
           if (toIndex == fromIndex) {
             filteredList.add(toIndex, movedEntry);
             if (toIndex < displayCount) {
@@ -262,7 +378,7 @@ public final class TdlibChatListSlice implements Destroyable {
         ensureTdlibThreadAndList(chatList);
         final int existingIndex = indexOfChat(chat.id);
         if (existingIndex == -1) {
-          if (filter != null && filter.accept(chat)) { // chat became unfiltered
+          if (filter != null && filter.accept(chat) && !isHidden(chat.id)) { // chat became unfiltered
             TdApi.ChatPosition position = ChatPosition.findPosition(chat, chatList.chatList());
             if (position != null && position.order != 0) {
               final Entry entry = new Entry(chat, chatList.chatList(), position, keepPositions);
@@ -291,10 +407,11 @@ public final class TdlibChatListSlice implements Destroyable {
     this.subCallback = subCallback;
     final RunnableData<List<TdlibChatList.Entry>> callback = (moreChats) -> {
       tdlib.ensureTdlibThread();
+      listReceived = true;
       synchronized (filteredList) {
         List<Entry> addedEntries = new ArrayList<>(moreChats.size());
         for (TdlibChatList.Entry entry : moreChats) {
-          if ((filter == null || filter.accept(entry.chat)) && (!haveCustomModifications || indexOfChat(entry.chat.id) == -1)) {
+          if ((filter == null || filter.accept(entry.chat)) && !isHidden(entry.chat.id) && (!haveCustomModifications || indexOfChat(entry.chat.id) == -1)) {
             addedEntries.add(new Entry(entry.chat, entry.chatList, entry.effectivePosition, keepPositions));
           }
         }
@@ -382,7 +499,7 @@ public final class TdlibChatListSlice implements Destroyable {
   private boolean haveCustomModifications;
 
   private boolean needSort () {
-    return filter != null || haveCustomModifications;
+    return filter != null || haveCustomModifications || hiddenChatIds != null;
   }
 
   public void bringToTop (long chatId, @Nullable Future<TdApi.Function<?>> createFunction, @Nullable Runnable after) {

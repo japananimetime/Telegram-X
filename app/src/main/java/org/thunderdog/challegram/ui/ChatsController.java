@@ -85,6 +85,7 @@ import org.thunderdog.challegram.telegram.ChatFilter;
 import org.thunderdog.challegram.telegram.ChatFolderListener;
 import org.thunderdog.challegram.telegram.ChatListListener;
 import org.thunderdog.challegram.telegram.ChatListener;
+import org.thunderdog.challegram.telegram.CollapsedCommunities;
 import org.thunderdog.challegram.telegram.ConnectionListener;
 import org.thunderdog.challegram.telegram.ConnectionState;
 import org.thunderdog.challegram.telegram.CounterChangeListener;
@@ -140,6 +141,7 @@ import me.vkryl.android.widget.FrameLayoutFix;
 import me.vkryl.core.ArrayUtils;
 import me.vkryl.core.BitwiseUtils;
 import me.vkryl.core.ColorUtils;
+import me.vkryl.core.StringUtils;
 import me.vkryl.core.collection.IntList;
 import me.vkryl.core.lambda.CancellableRunnable;
 import me.vkryl.core.lambda.Filter;
@@ -161,7 +163,8 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   ForceTouchView.PreviewDelegate, LiveLocationHelper.Callback,
   BaseView.LongPressInterceptor, TdlibCache.UserStatusChangeListener,
   Settings.ChatListModeChangeListener, Settings.SettingsChangeListener, CounterChangeListener,
-  TdlibSettingsManager.PreferenceChangeListener, SelectDelegate, MoreDelegate, DateChangeListener, ChatFolderListener {
+  TdlibSettingsManager.PreferenceChangeListener, SelectDelegate, MoreDelegate, DateChangeListener, ChatFolderListener,
+  CollapsedCommunities.Listener {
 
   private static final int NO_CHAT_FOLDER_ID = 0;
 
@@ -170,7 +173,13 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   private ChatFilter filter;
 
   public TdApi.Chat filter (TdApi.Chat chat) {
-    return chat != null && (filter == null || filter.accept(chat)) && ChatPosition.findPosition(chat, chatList()) != null ? chat : null;
+    return chat != null && (filter == null || filter.accept(chat)) && ChatPosition.findPosition(chat, chatList()) != null && !isCollapsedChat(chat.id) ? chat : null;
+  }
+
+  // Chats of collapsed communities are not in this list: actions on "all chats" must not reach them
+  public boolean isCollapsedChat (long chatId) {
+    final CollapsedCommunities communities = this.collapsedCommunities;
+    return communities != null && communities.state().isHidden(chatId);
   }
 
   public @Nullable ChatFilter getFilter () {
@@ -659,6 +668,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
         }
       });
     });
+    initCollapsedCommunities();
     list.initializeList(this, this::displayChats, chatsView.getInitialLoadCount(), () ->
       runOnUiThreadOptional(() -> {
         this.listInitialized = true;
@@ -844,6 +854,136 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   private boolean hideArchive, archiveCollapsed;
   private TdlibChatList archiveList;
   private ChatListListener archiveListListener;
+
+  // Collapsed communities: their chats are hidden from the main chat list, one entry per community is displayed instead
+
+  private @Nullable CollapsedCommunities collapsedCommunities;
+  private ChatListListener collapsedChatsListener;
+  private final RateLimiter communitiesUpdater = new RateLimiter(() -> {
+    if (adapter != null && !isDestroyed()) {
+      adapter.updateCommunities();
+    }
+  }, 100L, Looper.getMainLooper()).setDelayFirstExecution(true);
+
+  private boolean needCollapsedCommunities () {
+    // Only the main chat list: archive and folders keep all chats, pickers have to offer all chats
+    return pickerDelegate == null && filter == null && TD.isChatListMain(chatList());
+  }
+
+  private void initCollapsedCommunities () {
+    if (!needCollapsedCommunities()) {
+      return;
+    }
+    final CollapsedCommunities communities = tdlib.collapsedCommunities();
+    this.collapsedCommunities = communities;
+    communities.addListener(this);
+    // Chats, entries of which belong to communities, do not reach the list: the entry has to follow their changes itself
+    collapsedChatsListener = new ChatListListener() {
+      @Override
+      public void onChatAdded (TdlibChatList chatList, TdApi.Chat chat, int atIndex, Tdlib.ChatChange changeInfo) {
+        checkCollapsedChatChanged(chat.id);
+      }
+
+      @Override
+      public void onChatRemoved (TdlibChatList chatList, TdApi.Chat chat, int fromIndex, Tdlib.ChatChange changeInfo) {
+        checkCollapsedChatChanged(chat.id);
+      }
+
+      @Override
+      public void onChatMoved (TdlibChatList chatList, TdApi.Chat chat, int fromIndex, int toIndex, Tdlib.ChatChange changeInfo) {
+        checkCollapsedChatChanged(chat.id);
+      }
+
+      @Override
+      public void onChatListItemChanged (TdlibChatList chatList, TdApi.Chat chat, @ItemChangeType int changeType) {
+        checkCollapsedChatChanged(chat.id);
+      }
+    };
+    tdlib.chatList(chatList()).subscribeToUpdates(collapsedChatsListener);
+    // Posted before the list asks for its chats: the ones hidden by now never appear
+    tdlib.runOnTdlibThread(() -> applyCollapsedCommunities(communities.state()));
+  }
+
+  @TdlibThread
+  private void applyCollapsedCommunities (CollapsedCommunities.State state) {
+    if (isDestroyed()) {
+      return;
+    }
+    list.setHiddenChatIds(state.hiddenChatIds);
+    runOnUiThreadOptional(() -> {
+      if (adapter != null) {
+        adapter.setCommunities(state.communityIds);
+        checkNeedLoadMore();
+      }
+    });
+  }
+
+  private void checkNeedLoadMore () {
+    // Chats could have left the screen without any scroll: it has to be filled again
+    if (chatsView == null) {
+      return;
+    }
+    chatsView.post(() -> {
+      if (isDestroyed() || chatsView == null || !list.canLoad()) {
+        return;
+      }
+      LinearLayoutManager manager = (LinearLayoutManager) chatsView.getLayoutManager();
+      if (manager != null && manager.findLastVisibleItemPosition() >= adapter.getItemCount() - 1) {
+        requestLoadMore();
+      }
+    });
+  }
+
+  @Override
+  public void onCollapsedCommunitiesChanged (CollapsedCommunities.State state) {
+    if (tdlib.inTdlibThread()) {
+      applyCollapsedCommunities(state);
+    } else {
+      tdlib.runOnTdlibThread(() -> applyCollapsedCommunities(tdlib.collapsedCommunities().state()));
+    }
+  }
+
+  @Override
+  public void onCollapsedCommunityUpdated (long communityId) {
+    runOnUiThreadOptional(communitiesUpdater::run);
+  }
+
+  /**
+   * @param chatId Identifier of the changed chat, 0 if any chat could have changed
+   */
+  private void checkCollapsedChatChanged (long chatId) {
+    final CollapsedCommunities communities = this.collapsedCommunities;
+    if (communities == null) {
+      return;
+    }
+    final CollapsedCommunities.State state = communities.state();
+    if (state.isEmpty() || (chatId != 0 && !state.isHidden(chatId))) {
+      return;
+    }
+    runOnUiThreadOptional(communitiesUpdater::run);
+  }
+
+  private void openCommunity (long communityId) {
+    CommunityController c = new CommunityController(context, tdlib);
+    c.setArguments(new CommunityController.Args(communityId));
+    context.navigation().navigateTo(c);
+  }
+
+  private void showCommunityOptions (long communityId) {
+    final TdApi.Community community = tdlib.cache().community(communityId);
+    final String name = community != null && !StringUtils.isEmpty(community.name) ? community.name : Lang.getString(R.string.Community);
+    showOptions(name, new int[] {R.id.btn_communityCollapse}, new String[] {Lang.getString(R.string.CommunityShowChatsSeparately)}, null, new int[] {R.drawable.baseline_format_list_bulleted_type_24}, (v, optionId) -> {
+      if (optionId == R.id.btn_communityCollapse) {
+        // updateCommunity brings the chats back to the list
+        tdlib.send(new TdApi.ToggleCommunityAreChatsCollapsed(communityId, false), (ok, error) -> {
+          if (error != null) {
+            UI.showError(error);
+          }
+        });
+      }
+      return true;
+    });
+  }
 
   private int chatScrollState = RecyclerView.SCROLL_STATE_IDLE;
 
@@ -2285,6 +2425,8 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
           ChatsController c = new ChatsController(context, tdlib);
           c.setArguments(new Arguments(new TdApi.ChatListArchive()).setNeedMessagesSearch(true));
           context.navigation().navigateTo(c);
+        } else if (chat.isCommunity()) {
+          openCommunity(chat.getCommunityId());
         } else {
           onClick(chat.getChat());
         }
@@ -2424,6 +2566,10 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
           if (getSelectedChatCount() == 0) {
             tdlib.ui().showArchiveOptions(this, tdlib.chatList(ChatPosition.CHAT_LIST_ARCHIVE));
           }
+        } else if (chat.isCommunity()) {
+          if (getSelectedChatCount() == 0) {
+            showCommunityOptions(chat.getCommunityId());
+          }
         } else {
           tdlib.ui().showChatOptions(this, chatList(), chat.getChatId(), null, new TdApi.MessageSourceChatList(), canSelectChat(chat), isChatSelected(chat), () -> selectUnselectChat(chat, true));
         }
@@ -2440,7 +2586,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   }
 
   public boolean canSelectChat (TGChat chat) {
-    return chat != null && !chat.isArchive() && tdlib.chatAvailable(chat.getChat());
+    return chat != null && !chat.isArchive() && !chat.isCommunity() && tdlib.chatAvailable(chat.getChat());
   }
 
   public boolean isChatSelected (TGChat chat) {
@@ -2547,7 +2693,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
   // Placeholder
 
   public final void checkDisplayProgress () {
-    if (list.needProgressPlaceholder()) {
+    if (list.needProgressPlaceholder() && (adapter == null || !adapter.hasCommunities())) {
       showProgressView();
     } else {
       hideProgressView();
@@ -2901,6 +3047,10 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
     if (archiveList != null) {
       archiveList.unsubscribeFromUpdates(archiveListListener);
     }
+    if (collapsedCommunities != null) {
+      collapsedCommunities.removeListener(this);
+      tdlib.chatList(chatList()).unsubscribeFromUpdates(collapsedChatsListener);
+    }
     if (adapter != null) {
       List<TGChat> chats = adapter.getChats();
       for (TGChat chat : chats) {
@@ -2988,6 +3138,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   public void onChatMarkedAsUnread (long chatId, boolean isMarkedAsUnread) {
+    checkCollapsedChatChanged(chatId);
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {
         chatsView.updateChatMarkedAsUnread(chatId, isMarkedAsUnread);
@@ -3024,6 +3175,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   public void onChatUnreadReactionCount (long chatId, int unreadReactionCount, boolean availabilityChanged) {
+    checkCollapsedChatChanged(chatId);
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {
         chatsView.updateChatUnreadReactionCount(chatId, unreadReactionCount);
@@ -3033,6 +3185,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   public void onChatUnreadMentionCount(final long chatId, final int unreadMentionCount, boolean availabilityChanged) {
+    checkCollapsedChatChanged(chatId);
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {
         chatsView.updateChatUnreadMentionCount(chatId, unreadMentionCount);
@@ -3051,6 +3204,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   public void onChatHasScheduledMessagesChanged (long chatId, boolean hasScheduledMessages) {
+    checkCollapsedChatChanged(chatId);
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {
         chatsView.updateChatHasScheduledMessages(chatId, hasScheduledMessages);
@@ -3109,6 +3263,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   public void onNotificationSettingsChanged (TdApi.NotificationSettingsScope scope, TdApi.ScopeNotificationSettings settings) {
+    checkCollapsedChatChanged(0);
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {
         chatsView.updateNotificationSettings(scope, settings);
@@ -3118,6 +3273,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
 
   @Override
   public void onNotificationSettingsChanged (long chatId, TdApi.ChatNotificationSettings settings) {
+    checkCollapsedChatChanged(chatId);
     runOnUiThreadOptional(() -> {
       if (chatsView != null) {
         chatsView.updateNotificationSettings(chatId, settings);
@@ -3361,7 +3517,7 @@ public class ChatsController extends TelegramViewController<ChatsController.Argu
     if (!(v instanceof ChatView) || !((ChatView) v).canStartDrag(x, y))
       return false;
     TGChat chat = ((ChatView) v).getChat();
-    if (chatsView != null && chat.isPinned() && adapter.canDragPinnedChats()) {
+    if (chatsView != null && chat != null && chat.isPinned() && adapter.canDragPinnedChats()) {
       RecyclerView.ViewHolder viewHolder = chatsView.getChildViewHolder(v);
       if (viewHolder != null) {
         v.dropPress(x, y);

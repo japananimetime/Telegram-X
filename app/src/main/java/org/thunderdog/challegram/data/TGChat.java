@@ -59,6 +59,7 @@ import org.thunderdog.challegram.util.text.TextStyleProvider;
 import org.thunderdog.challegram.v.MessagesRecyclerView;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -94,6 +95,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   private static final int FLAG_SHOW_FAKE = 1 << 16;
   private static final int FLAG_MESSAGE = 1 << 17;
   private static final int FLAG_CHANGES_POSTED = 1 << 18;
+  private static final int FLAG_COMMUNITY = 1 << 19;
 
   private static final int ARCHIVE_PREVIEW_LIMIT = 9;
 
@@ -120,6 +122,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   private final TdApi.ChatList chatList;
   @Nullable
   private final TdlibChatList archive;
+  private final long communityId;
   private long dataId;
   private int dataType;
 
@@ -173,6 +176,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     this.chatList = chatList;
     this.chat = Td.copyOf(chat);
     this.archive = null;
+    this.communityId = 0;
     this.listMode = Settings.instance().getChatListMode();
     this.dataType = chat.type.getConstructor();
     switch (dataType) {
@@ -237,6 +241,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     this.chat = null;
     this.chatList = null;
     this.archive = list;
+    this.communityId = 0;
     this.listMode = Settings.instance().getChatListMode();
     this.scheduleAnimator = new BounceAnimator(currentViews);
     this.reactionsAnimator = new ReactionsListAnimator(
@@ -260,6 +265,122 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     if (makeMeasures) {
       buildLayout(Screen.currentWidth());
     }
+  }
+
+  /**
+   * Entry of a community, chats of which are collapsed: it is displayed in place of them.
+   */
+  public TGChat (ViewController<?> context, long communityId, boolean makeMeasures) {
+    this.context = context;
+    this.statusHelper = null;
+    this.tdlib = context.tdlib();
+    this.chat = null;
+    this.chatList = null;
+    this.archive = null;
+    this.communityId = communityId;
+    this.listMode = Settings.instance().getChatListMode();
+    this.scheduleAnimator = new BounceAnimator(currentViews);
+    this.reactionsAnimator = new ReactionsListAnimator(
+      (a) -> currentViews.invalidate(),
+      AnimatorUtils.DECELERATE_INTERPOLATOR,
+      MessagesRecyclerView.ITEM_ANIMATOR_DURATION + 50L);
+    this.reactionsCounterDrawable = new ReactionsCounterDrawable(reactionsAnimator);
+    this.counter = new Counter.Builder().callback(this).build();
+    this.mentionCounter = new Counter.Builder()
+      .drawable(R.drawable.baseline_at_16, 16f, 0f, Gravity.CENTER)
+      .callback(this)
+      .build();
+    this.reactionsCounter = new Counter.Builder()
+      .drawable(R.drawable.baseline_favorite_14, 16f, 0f, Gravity.CENTER)
+      .callback(this)
+      .build();
+    this.viewCounter = null;
+    this.flags |= FLAG_COMMUNITY;
+    loadCommunityChats();
+    setCounter(false);
+    this.scheduleAnimator.setValue(hasScheduledMessages(), false);
+    if (makeMeasures) {
+      buildLayout(Screen.currentWidth());
+    }
+  }
+
+  // Community
+
+  private static final Comparator<TdApi.Chat> COMMUNITY_CHAT_COMPARATOR = (a, b) -> {
+    final long orderA = ChatPosition.getOrder(a, ChatPosition.CHAT_LIST_MAIN);
+    final long orderB = ChatPosition.getOrder(b, ChatPosition.CHAT_LIST_MAIN);
+    return orderA != orderB ? Long.compare(orderB, orderA) : Long.compare(b.id, a.id);
+  };
+
+  // Chats of the community that are in the main chat list, i.e. the ones this entry is displayed in place of
+  private final ArrayList<TdApi.Chat> communityChats = new ArrayList<>();
+  private int communityTotalChatCount;
+  private int communityUnreadChatCount, communityMaxDate;
+  private boolean communityHasUnmutedUnread, communityHasMentions, communityHasReactions, communityHasScheduled, communityHasFailed;
+
+  private void loadCommunityChats () {
+    final long[] chatIds = tdlib.collapsedCommunities().state().chatIds(communityId);
+    communityChats.clear();
+    communityTotalChatCount = chatIds.length;
+    communityUnreadChatCount = communityMaxDate = 0;
+    communityHasUnmutedUnread = communityHasMentions = communityHasReactions = communityHasScheduled = communityHasFailed = false;
+    for (long chatId : chatIds) {
+      final TdApi.Chat chat = tdlib.chat(chatId);
+      if (chat == null || ChatPosition.getOrder(chat, ChatPosition.CHAT_LIST_MAIN) == 0) {
+        continue;
+      }
+      communityChats.add(chat);
+      if (chat.unreadCount > 0 || chat.isMarkedAsUnread) {
+        communityUnreadChatCount++;
+        if (tdlib.chatNotificationsEnabled(chat)) {
+          communityHasUnmutedUnread = true;
+        }
+      }
+      if (chat.unreadMentionCount > 0) {
+        communityHasMentions = true;
+      }
+      if (chat.unreadReactionCount > 0) {
+        communityHasReactions = true;
+      }
+      if (chat.hasScheduledMessages) {
+        communityHasScheduled = true;
+      }
+      if (TD.isFailed(chat.lastMessage)) {
+        communityHasFailed = true;
+      }
+      if (chat.lastMessage != null) {
+        communityMaxDate = Math.max(communityMaxDate, chat.lastMessage.date);
+      }
+    }
+    communityChats.sort(COMMUNITY_CHAT_COMPARATOR);
+  }
+
+  public boolean isCommunity () {
+    return (flags & FLAG_COMMUNITY) != 0;
+  }
+
+  public long getCommunityId () {
+    return communityId;
+  }
+
+  public @Nullable TdApi.ChatPhotoInfo getCommunityPhoto () {
+    final TdApi.Community community = isCommunity() ? tdlib.cache().community(communityId) : null;
+    return community != null ? community.photo : null;
+  }
+
+  /**
+   * Anything about the community or about its chats could have changed
+   */
+  public void onCommunityChanged () {
+    loadCommunityChats();
+    setCounter(true);
+    scheduleAnimator.setValue(hasScheduledMessages(), needAnimateChanges());
+    setTime();
+    if (currentWidth > 0) {
+      setTitle();
+      setText();
+    }
+    setAvatar();
   }
 
   private int lastCounterAddWidth;
@@ -335,7 +456,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   }
 
   public boolean checkOnline () {
-    boolean isOnline = !isArchive() && ChatId.isUserChat(chat.id) && tdlib.status().isOnline(TD.getUserId(chat));
+    boolean isOnline = chat != null && ChatId.isUserChat(chat.id) && tdlib.status().isOnline(TD.getUserId(chat));
     int newFlags = BitwiseUtils.setFlag(this.flags, FLAG_ONLINE, isOnline);
     if (this.flags != newFlags) {
       this.flags = newFlags;
@@ -401,7 +522,7 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   }
 
   public long getChatOrder () {
-    return isArchive() ? Long.MAX_VALUE : ChatPosition.getOrder(chat, chatList);
+    return isArchive() ? Long.MAX_VALUE : isCommunity() ? Long.MAX_VALUE - 1 : ChatPosition.getOrder(chat, chatList);
   }
 
   private int getTotalUnreadCount () {
@@ -582,6 +703,10 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   }
 
   public boolean isPinnedOrSpecial () {
+    if (isCommunity()) {
+      // Entries of communities are a part of the block of pinned chats: no gap between them
+      return true;
+    }
     TdApi.ChatPosition position = getPosition();
     return position != null && (position.isPinned || position.source != null);
   }
@@ -836,6 +961,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   private void setAvatar () {
     if (isArchive()) {
       avatarPlaceholder = new AvatarPlaceholder.Metadata(tdlib.accentColor(TdlibAccentColor.InternalId.ARCHIVE), R.drawable.baseline_archive_24);
+    } else if (isCommunity()) {
+      // Displayed when the community has no photo, see ChatView
+      avatarPlaceholder = new AvatarPlaceholder.Metadata(tdlib.accentColor(TdlibAccentColor.defaultAccentColorIdForUserId(communityId)), TD.getLetters(getCommunityName()));
     } else {
       avatarPlaceholder = null;
     }
@@ -846,16 +974,16 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   }
 
   public boolean isOutgoing () {
-    return !isArchive() && !showDraft() && chat.lastMessage != null && chat.lastMessage.isOutgoing;
+    return chat != null && !showDraft() && chat.lastMessage != null && chat.lastMessage.isOutgoing;
   }
 
   public boolean showDraft () {
     // TODO rich message
-    return !isArchive() && chat.unreadCount == 0 && chat.draftMessage != null && chat.draftMessage.content.getConstructor() == TdApi.DraftMessageContentText.CONSTRUCTOR;
+    return chat != null && chat.unreadCount == 0 && chat.draftMessage != null && chat.draftMessage.content.getConstructor() == TdApi.DraftMessageContentText.CONSTRUCTOR;
   }
 
   public boolean isUnread () {
-    if (!isArchive() && chat.lastMessage != null && !tdlib.isChannelChat(chat)) {
+    if (chat != null && chat.lastMessage != null && !tdlib.isChannelChat(chat)) {
       if (isOutgoing()) {
         return chat.lastMessage.id > chat.lastReadOutboxMessageId;
       } else {
@@ -934,6 +1062,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       return Tdlib.CHAT_FAILED;
     } else if (isArchive()) {
       return getTotalUnreadCount();
+    } else if (isCommunity()) {
+      // Number of chats with unread messages, like for the archive
+      return communityUnreadChatCount;
     } else if (getSource() != null) {
       return 0;
     } else if (tdlib.isForum(chat.id)) {
@@ -953,6 +1084,8 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   public boolean hasUnreadReactions () {
     if (isArchive()) {
       return archive != null && archive.hasUnreadReactions();
+    } else if (isCommunity()) {
+      return communityHasReactions;
     } else {
       return chat != null && chat.unreadReactionCount > 0;
     }
@@ -961,6 +1094,8 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   public boolean hasUnreadMentions () {
     if (isArchive()) {
       return archive.hasUnreadMentions();
+    } else if (isCommunity()) {
+      return communityHasMentions;
     } else {
       return chat.unreadMentionCount > 0;
     }
@@ -969,6 +1104,8 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   public boolean hasScheduledMessages () {
     if (isArchive()) {
       return archive.hasScheduledMessages();
+    } else if (isCommunity()) {
+      return communityHasScheduled;
     } else {
       return chat.hasScheduledMessages;
     }
@@ -977,6 +1114,8 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   public boolean isFailed () {
     if (isArchive()) {
       return archive.hasFailedMessages();
+    } else if (isCommunity()) {
+      return communityHasFailed;
     } else {
       return TD.isFailed(chat.lastMessage);
     }
@@ -990,6 +1129,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
     if (isArchive()) {
       TdlibCounter counter = tdlib.getCounter(ChatPosition.CHAT_LIST_ARCHIVE);
       return counter.chatUnmutedCount > 0;
+    } else if (isCommunity()) {
+      // Muted style, when notifications are off in all chats with unread messages
+      return communityHasUnmutedUnread;
     } else {
       return tdlib.chatNotificationsEnabled(chat);
     }
@@ -1125,8 +1267,13 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
   }
 
   public void setTitle () {
-    setTitleImpl(isArchive() ? Lang.getString(R.string.ArchiveTitleList) : tdlib.chatTitle(chat));
+    setTitleImpl(isArchive() ? Lang.getString(R.string.ArchiveTitleList) : isCommunity() ? getCommunityName() : tdlib.chatTitle(chat));
     layoutTitle(true);
+  }
+
+  private String getCommunityName () {
+    final TdApi.Community community = tdlib.cache().community(communityId);
+    return community != null && !StringUtils.isEmpty(community.name) ? community.name : Lang.getString(R.string.Community);
   }
 
   public Text getTitle () {
@@ -1139,6 +1286,9 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       timeDate = Integer.MIN_VALUE;
       int maxDate = archive.maxDate();
       time = maxDate != 0 ? Lang.timeOrDateShort(maxDate, TimeUnit.SECONDS) : "";
+    } else if (isCommunity()) {
+      timeDate = Integer.MIN_VALUE;
+      time = communityMaxDate != 0 ? Lang.timeOrDateShort(communityMaxDate, TimeUnit.SECONDS) : "";
     } else {
       TdApi.ChatSource source = getSource();
       if (source != null) {
@@ -1455,6 +1605,38 @@ public class TGChat implements TdlibStatusManager.HelperTarget, ContentPreview.R
       });
       if (b.length() == 0) {
         b.append(Lang.pluralBold(R.string.xChats, archive.totalCount()));
+      }
+      setTextValue(b.toString(), !entities.isEmpty() ? entities.toArray(new TextEntity[0]) : null, false);
+      setPrefix();
+      return;
+    }
+
+    if (isCommunity()) {
+      // Titles of the chats that are displayed as this entry, the same way as for the archive
+      List<TextEntity> entities = new ArrayList<>();
+      StringBuilder b = new StringBuilder();
+      final int chatCount = communityChats.size();
+      for (int index = 0; index < chatCount; index++) {
+        final TdApi.Chat chat = communityChats.get(index);
+        if (b.length() > 0) {
+          b.append(Lang.getConcatSeparator());
+        }
+        int startIndex = b.length();
+        b.append(tdlib.chatTitle(chat));
+        if (chat.unreadCount > 0 || chat.isMarkedAsUnread) {
+          entities.add(new TextEntityCustom(context, tdlib, null, startIndex, b.length(), 0, null)
+            .setCustomColorSet(TextColorSets.Regular.NORMAL)
+          );
+        }
+        if (index + 1 >= ARCHIVE_PREVIEW_LIMIT && chatCount > index + 1 && chatCount > 1) {
+          b.append(Lang.getConcatSeparatorLast(false));
+          b.append(Lang.plural(R.string.xOtherChatTitles, chatCount - (index + 1)));
+          break;
+        }
+      }
+      if (b.length() == 0) {
+        // None of the chats is in the chat list, e.g. the user has not joined any of them
+        b.append(Lang.plural(R.string.xChats, communityTotalChatCount));
       }
       setTextValue(b.toString(), !entities.isEmpty() ? entities.toArray(new TextEntity[0]) : null, false);
       setPrefix();

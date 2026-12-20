@@ -24,6 +24,7 @@ import org.thunderdog.challegram.data.TD;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
@@ -164,6 +165,21 @@ public final class TdlibChatList implements Comparator<TdlibChatList.Entry> {
       }
       return count;
     }
+  }
+
+  /**
+   * @return Number of chats with the given identifiers among the first chats of the list
+   */
+  @TdlibThread
+  int countBefore (int index, long[] sortedChatIds) {
+    int count = 0;
+    final int limit = Math.min(index, list.size());
+    for (int i = 0; i < limit; i++) {
+      if (Arrays.binarySearch(sortedChatIds, list.get(i).chat.id) >= 0) {
+        count++;
+      }
+    }
+    return count;
   }
 
   public List<Entry> listCopy (@Nullable Filter<TdApi.Chat> filter) {
