@@ -4499,6 +4499,13 @@ public class MessagesController extends ViewController<MessagesController.Argume
   }
 
   private void saveDraft () {
+    if (gifSearchActive && inputView != null && isGifSearchInput(inputView.getText())) {
+      // Leaving the chat in the middle of a GIF search: the draft is what was typed before it
+      final CharSequence savedInput = gifSearchSavedInput;
+      gifSearchActive = false;
+      gifSearchSavedInput = null;
+      inputView.setInput(savedInput != null ? savedInput : "", true, false);
+    }
     if (canSaveDraft()) {
       if (isEditingMessage()) {
         // TODO save local draft
@@ -9616,6 +9623,12 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
 
     if (!fromTop) {
+      if (inputView != null && isGifSearchInput(inputView.getText())) {
+        if (commit) {
+          leaveGifSearch();
+        }
+        return true;
+      }
       if (emojiShown) {
         if (commit) {
           emojiState = false;
@@ -9847,12 +9860,54 @@ public class MessagesController extends ViewController<MessagesController.Argume
     }
   }
 
+  // GIF search from the emoji panel works by typing "@gif " into the message field (#1109).
+  // It replaced whatever was typed there, and Back left the chat with "@gif query" as a
+  // draft, so the chat reopened stuck in GIF search. The text typed before is kept and put
+  // back when the search is left, and Back leaves the search first.
+  private boolean gifSearchActive;
+  private @Nullable CharSequence gifSearchSavedInput;
+
+  private boolean isGifSearchInput (@Nullable CharSequence text) {
+    String username = tdlib.getAnimationSearchBotUsername();
+    return text != null && !StringUtils.isEmpty(username) && text.toString().startsWith("@" + username + " ");
+  }
+
+  /** @return true if GIF search was active and has been left */
+  private boolean leaveGifSearch () {
+    // Also without gifSearchActive: a chat can open with "@gif query" as its draft
+    if (inputView == null || !isGifSearchInput(inputView.getText())) {
+      return false;
+    }
+    // onInputTextChange() sees the cleared field and restores the saved text
+    inputView.setInput("", false, true);
+    return true;
+  }
+
   @Override
   public void onSearchRequested (EmojiLayout layout, boolean areStickers) {
+    if (inputView != null && canWriteMessages() && !isGifSearchInput(inputView.getText())) {
+      CharSequence current = inputView.getText();
+      gifSearchSavedInput = current != null && current.length() > 0 ? new android.text.SpannableStringBuilder(current) : null;
+      gifSearchActive = true;
+    }
     setInputInlineBot(0, "@" + tdlib.getAnimationSearchBotUsername());
   }
 
   public void onInputTextChange (CharSequence charSequence, boolean byUserAction) {
+    if (gifSearchActive && !isGifSearchInput(charSequence)) {
+      // GIF search was left: by Back, by the clear button, or because a GIF was sent
+      gifSearchActive = false;
+      final CharSequence savedInput = gifSearchSavedInput;
+      gifSearchSavedInput = null;
+      if (savedInput != null && charSequence.length() == 0) {
+        // Not from inside the text watcher
+        tdlib.ui().post(() -> {
+          if (!isDestroyed() && inputView != null && inputView.getText().length() == 0) {
+            inputView.setInput(savedInput, true, false);
+          }
+        });
+      }
+    }
     if (sendMenu != null) {
       sendMenu.hideMenu();
     }
