@@ -112,6 +112,8 @@ public class MessagesLoader implements Client.ResultHandler {
   private @Nullable ThreadInfo messageThread;
   private @Nullable TdApi.MessageTopic topicId;
   private boolean retriedTopicFromEnd; // one-shot fallback for empty positioned initial loads
+  private int positionedLoadRetries; // repeats of an empty positioned initial load before that fallback
+  private static final int MAX_POSITIONED_LOAD_RETRIES = 2;
   // Newest known message of the opened forum topic (0 = unknown). chat.lastMessage belongs to
   // whichever topic was written to last, so it cannot tell whether this topic's end is reached.
   private volatile long forumTopicLastMessageId;
@@ -158,6 +160,7 @@ public class MessagesLoader implements Client.ResultHandler {
     this.messageThread = messageThread;
     this.topicId = topicId;
     this.retriedTopicFromEnd = false;
+    this.positionedLoadRetries = 0;
     this.forumTopicLastMessageId = 0;
     this.specialMode = mode;
     this.searchFilter = filter;
@@ -1768,6 +1771,27 @@ public class MessagesLoader implements Client.ResultHandler {
       if (!loadingLocal && items.isEmpty() && loadingMode == MODE_INITIAL && !retriedTopicFromEnd &&
         lastFromMessageId != null && lastFromMessageId.getMessageId() != 0 &&
         specialMode == SPECIAL_MODE_NONE && !hasSearchFilter()) {
+        if (positionedLoadRetries < MAX_POSITIONED_LOAD_RETRIES) {
+          // In a big, busy chat the first request around a message that is not in the local database
+          // may come back empty, while the same request succeeds a moment later (opening a search
+          // result landed at the end of the topic, and worked on the second tap). Make TDLib fetch
+          // the message itself, then ask again, before giving up on the position.
+          positionedLoadRetries++;
+          final MessageId retryMessageId = lastFromMessageId;
+          final int retryOffset = lastOffset, retryLimit = lastLimit;
+          final boolean retryMoreTop = loadingAllowMoreTop, retryMoreBottom = loadingAllowMoreBottom;
+          Log.w(Log.TAG_MESSAGES_LOADER, "Empty initial chunk around %d, retry #%d", retryMessageId.getMessageId(), positionedLoadRetries);
+          synchronized (lock) {
+            isLoading = false;
+          }
+          tdlib.send(new TdApi.GetMessage(retryMessageId.getChatId(), retryMessageId.getMessageId()), (message, error) -> UI.post(() -> {
+            if (contextId != currentContextId || getChatId() != chatId) {
+              return;
+            }
+            load(retryMessageId, retryOffset, retryLimit, MODE_INITIAL, false, retryMoreTop, retryMoreBottom);
+          }));
+          return;
+        }
         // TDLib returned nothing (or an error) around the requested position: a forum topic
         // opened at an unread/last-read id it cannot resolve, or a chat opened from a
         // notification at a message that is not loadable yet. Show the latest messages
