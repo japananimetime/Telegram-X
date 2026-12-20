@@ -1659,6 +1659,19 @@
   <item type="id" name="btn_communityBanMember" />
   <item type="id" name="btn_communityAddChat" />
   <item type="id" name="btn_communityCandidate" />
+  <item type="id" name="controller_communityMembers" />
+  <item type="id" name="btn_communityMember" />
+  <item type="id" name="btn_communityUnban" />
+  <item type="id" name="btn_communityAdminRights" />
+  <item type="id" name="btn_communityRightChangeInfo" />
+  <item type="id" name="btn_communityRightEditChats" />
+  <item type="id" name="btn_communityRightBan" />
+  <item type="id" name="btn_communityRightPromote" />
+  <item type="id" name="btn_communityPermAddChats" />
+  <item type="id" name="btn_communityCollapse" />
+  <item type="id" name="btn_communityNotifications" />
+  <item type="id" name="btn_communityDelete" />
+  <item type="id" name="btn_communityPromoteMember" />
   <item type="id" name="btn_giftToggleSaved" />
   <item type="id" name="btn_giftTogglePinned" />
   <item type="id" name="btn_giftSettings" />

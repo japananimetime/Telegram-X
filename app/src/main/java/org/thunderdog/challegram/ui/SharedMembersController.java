@@ -390,6 +390,13 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
       icons.append(R.drawable.baseline_workspaces_24);
       strings.append(R.string.CommunityBanMember);
     }
+    final long communityIdForPromote = getCommunityIdForPromote(member);
+    if (communityIdForPromote != 0) {
+      ids.append(R.id.btn_communityPromoteMember);
+      colors.append(OptionColor.NORMAL);
+      icons.append(R.drawable.baseline_stars_24);
+      strings.append(R.string.CommunityPromoteMember);
+    }
 
     if (!isChannel() || TD.isAdmin(member.status)) {
       ids.append(R.id.btn_messageViewList);
@@ -462,6 +469,9 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
           tdlib.ui().unblockMember(getParentOrSelf(), chatId, content.getSenderId(), content.getMember().status);
         } else if (id == R.id.btn_communityBanMember) {
           banFromCommunity(communityId, content.getSenderId());
+        } else if (id == R.id.btn_communityPromoteMember) {
+          // The user's current community rights are not known here: the dialog starts from the defaults
+          CommunityMembersController.editAdministratorRights(getParentOrSelf(), tdlib, communityIdForPromote, Td.getSenderUserId(content.getSenderId()), null, null);
         }
         return true;
       });
@@ -494,6 +504,20 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
         return ((TdApi.CommunityMemberStatusAdministrator) community.status).rights.canBanMembers ? supergroupFull.communityId : 0;
     }
     return 0;
+  }
+
+  private long getCommunityIdForPromote (TdApi.ChatMember member) {
+    if (member.memberId.getConstructor() != TdApi.MessageSenderUser.CONSTRUCTOR || tdlib.isSelfSender(member.memberId) || tdlib.cache().senderBot(member.memberId)) {
+      return 0;
+    }
+    if (!ChatId.isSupergroup(chatId)) {
+      return 0;
+    }
+    TdApi.SupergroupFullInfo supergroupFull = tdlib.cache().supergroupFull(ChatId.toSupergroupId(chatId), false);
+    if (supergroupFull == null || supergroupFull.communityId == 0) {
+      return 0;
+    }
+    return CommunityController.canPromoteMembers(tdlib.cache().community(supergroupFull.communityId)) ? supergroupFull.communityId : 0;
   }
 
   private void banFromCommunity (long communityId, TdApi.MessageSender memberId) {
