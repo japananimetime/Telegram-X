@@ -114,7 +114,8 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   private long nextOffsetMessageId;
   private int nextOffsetForumTopicId;
   private String currentSearchQuery;
-  private boolean searchInMessages = true; // Toggle between topic name search and message search (default: messages)
+  // Search shows topics whose name matches first, then matching messages (one combined list)
+  private final List<TdApi.ForumTopic> searchTopicResults = new ArrayList<>();
   private List<TopicMessageSearchResult> messageSearchResults = new ArrayList<>();
   private List<TopicMessageSearchResult> unfilteredMessageResults = new ArrayList<>(); // Store original unfiltered results
   private boolean isSearchingMessages = false;
@@ -138,7 +139,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
   @Override
   protected boolean allowLeavingSearchMode () {
     // Prevent leaving search mode if we navigated to a search result and are returning
-    if (navigatedFromSearch && searchInMessages && !messageSearchResults.isEmpty()) {
+    if (navigatedFromSearch && !messageSearchResults.isEmpty()) {
       return false;
     }
     return true;
@@ -190,11 +191,6 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       header.addMoreButton(menu, this);
       header.addSearchButton(menu, this);
     } else if (id == R.id.menu_clear) {
-      // Add toggle button before clear button (left of clear)
-      // baseline_chat_bubble_24 for messages mode, baseline_forum_24 for topics mode
-      header.addButton(menu, R.id.btn_searchModeToggle,
-        searchInMessages ? R.drawable.baseline_chat_bubble_24 : R.drawable.baseline_forum_24,
-        getHeaderIconColorId(), this, Screen.dp(49f));
       header.addClearButton(menu, this);
     }
   }
@@ -205,8 +201,6 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       openSearchMode();
     } else if (id == R.id.menu_btn_clear) {
       clearSearchInput();
-    } else if (id == R.id.btn_searchModeToggle) {
-      toggleSearchMode();
     } else if (id == R.id.menu_btn_more) {
       IntList ids = new IntList(2);
       IntList icons = new IntList(2);
@@ -225,11 +219,26 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     }
   }
 
+  // The "new topic" button has no use while searching and covered the result rows
+  private void setCreateTopicButtonHidden (boolean hidden) {
+    if (createTopicButton != null) {
+      createTopicButton.setVisibility(!hidden && canCreateTopics() ? View.VISIBLE : View.GONE);
+    }
+  }
+
+  @Override
+  protected void onEnterSearchMode () {
+    super.onEnterSearchMode();
+    setCreateTopicButtonHidden(true);
+  }
+
   @Override
   protected void onLeaveSearchMode () {
+    setCreateTopicButtonHidden(false);
     navigatedFromSearch = false; // Reset navigation flag when leaving search
     currentSearchQuery = null;
-    searchInMessages = true; // Reset to default (messages mode)
+    queuedSearchQuery = null;
+    searchTopicResults.clear();
     messageSearchResults.clear();
     unfilteredMessageResults.clear();
     selectedFilterTopicIds.clear();
@@ -250,89 +259,77 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       return;
     }
     currentSearchQuery = cleanQuery;
-    if (searchInMessages) {
-      searchMessages(cleanQuery);
-    } else {
-      searchTopics(cleanQuery);
-    }
+    // Topics first: it decides what the list shows for an empty query
+    searchTopics(cleanQuery);
+    searchMessages(cleanQuery);
   }
 
-  private void toggleSearchMode () {
-    searchInMessages = !searchInMessages;
-    // Update toggle button icon
-    if (headerView != null) {
-      headerView.updateButton(R.id.menu_clear, R.id.btn_searchModeToggle, View.VISIBLE,
-        searchInMessages ? R.drawable.baseline_chat_bubble_24 : R.drawable.baseline_forum_24);
-    }
+  private boolean isSearchingWithQuery () {
+    return inSearchMode() && !StringUtils.isEmpty(currentSearchQuery);
+  }
 
-    // Reset filter when switching modes
-    selectedFilterTopicIds.clear();
-    unfilteredMessageResults.clear();
-
-    // Re-search with the same query
-    if (!StringUtils.isEmpty(currentSearchQuery)) {
-      if (searchInMessages) {
-        searchMessages(currentSearchQuery);
-      } else {
-        searchTopics(currentSearchQuery);
-      }
-    } else {
-      // No query - restore original list if in topic mode, or show empty in message mode
-      if (!searchInMessages && allTopics != null) {
-        topics.clear();
-        topics.addAll(allTopics);
-        adapter.setTopics(topics, null);
-        updateEmptyView();
-      } else if (searchInMessages) {
-        messageSearchResults.clear();
-        adapter.setMessageSearchResults(messageSearchResults, null);
-        updateEmptyView();
-      }
-    }
-
-    // Update filter FAB visibility based on new mode
-    updateFilterFabVisibility();
+  /** Whether results of a search for {@code query} are still what the screen is waiting for. */
+  private boolean isCurrentSearch (String query) {
+    return inSearchMode() && !StringUtils.isEmpty(query) && query.equals(currentSearchQuery);
   }
 
   private void searchTopics (String query) {
+    searchTopicResults.clear();
     if (StringUtils.isEmpty(query)) {
-      // Empty query - restore all topics
-      if (allTopics != null) {
-        topics.clear();
-        topics.addAll(allTopics);
-        adapter.setTopics(topics, null);
-        updateEmptyView();
-      }
+      // Empty query: the plain topic list
+      adapter.setTopics(topics, null);
+      updateEmptyView();
       return;
     }
 
-    // Save current topics before search if not already saved
-    if (allTopics == null || allTopics.isEmpty()) {
-      allTopics = new ArrayList<>(topics);
-    }
-
-    // Client-side filtering by topic name (case-insensitive)
-    String lowerQuery = query.toLowerCase();
-    List<TdApi.ForumTopic> filteredTopics = new ArrayList<>();
-    for (TdApi.ForumTopic topic : allTopics) {
+    // Loaded topics are matched right away...
+    final String lowerQuery = query.toLowerCase();
+    final List<TdApi.ForumTopic> source = allTopics != null && !allTopics.isEmpty() ? allTopics : topics;
+    for (TdApi.ForumTopic topic : source) {
       if (topic.info.name.toLowerCase().contains(lowerQuery)) {
-        filteredTopics.add(topic);
+        searchTopicResults.add(topic);
       }
     }
+    adapter.setSearchResults(searchTopicResults, messageSearchResults, query);
 
-    topics.clear();
-    topics.addAll(filteredTopics);
-    adapter.setTopics(topics, query);
-    updateEmptyView();
+    // ...and the server is asked too, because only the first pages of topics are loaded
+    tdlib.client().send(new TdApi.GetForumTopics(chatId, query, 0, 0, 0, 20), result -> {
+      if (result.getConstructor() != TdApi.ForumTopics.CONSTRUCTOR) {
+        return;
+      }
+      final TdApi.ForumTopic[] found = ((TdApi.ForumTopics) result).topics;
+      UI.post(() -> {
+        if (isDestroyed() || !isCurrentSearch(query)) return;
+        boolean added = false;
+        for (TdApi.ForumTopic topic : found) {
+          boolean known = false;
+          for (TdApi.ForumTopic existing : searchTopicResults) {
+            if (existing.info.forumTopicId == topic.info.forumTopicId) {
+              known = true;
+              break;
+            }
+          }
+          if (!known) {
+            searchTopicResults.add(topic);
+            added = true;
+          }
+        }
+        if (added) {
+          adapter.setSearchResults(searchTopicResults, messageSearchResults, query);
+          updateEmptyViewForSearch();
+        }
+      });
+    });
   }
 
   private void searchMessages (String query) {
     if (StringUtils.isEmpty(query)) {
+      // searchTopics() has already put the plain topic list back
       messageSearchResults.clear();
+      unfilteredMessageResults.clear();
       lastSearchMessageId = 0;
       canLoadMoreMessages = false;
-      adapter.setMessageSearchResults(messageSearchResults, null);
-      updateEmptyView();
+      updateFilterFabVisibility();
       return;
     }
 
@@ -349,16 +346,20 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     messageSearchResults.clear();
     // The adapter renders this list; notify right away so RecyclerView
     // can't observe a shrunk list before the async results arrive (F9)
-    adapter.setMessageSearchResults(messageSearchResults, null);
+    adapter.setSearchResults(searchTopicResults, messageSearchResults, query);
 
     // Reset multi-page loading state
     pendingMessages.clear();
     pendingPageLoads = PAGES_PER_LOAD;
     pendingSearchQuery = query;
 
-    // Show loading state
-    emptyView.setVisibility(View.VISIBLE);
-    emptyView.showInfo(Lang.getString(R.string.LoadingTopics));
+    // Show loading state (the spinner in the clear button is enough when topics already matched)
+    if (searchTopicResults.isEmpty()) {
+      emptyView.setVisibility(View.VISIBLE);
+      emptyView.showInfo(Lang.getString(R.string.ForumSearching));
+    } else {
+      emptyView.setVisibility(View.GONE);
+    }
     setClearButtonSearchInProgress(true);
 
     // Start loading first page (will chain-load remaining pages)
@@ -466,11 +467,15 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         if (maybeRestartQueuedSearch(query)) {
           return;
         }
+        if (!isCurrentSearch(query)) {
+          // The query was cleared or search was closed while this batch was loading
+          return;
+        }
         if (!append) {
           messageSearchResults.clear();
-          adapter.setMessageSearchResults(messageSearchResults, query);
+          adapter.setSearchResults(searchTopicResults, messageSearchResults, query);
         }
-        updateEmptyViewForMessageSearch();
+        updateEmptyViewForSearch();
       });
       return;
     }
@@ -553,6 +558,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       if (maybeRestartQueuedSearch(query)) {
         return;
       }
+      if (!isCurrentSearch(query)) {
+        // The query was cleared or search was closed while this batch was loading
+        return;
+      }
       if (!append) {
         // New search - store in unfiltered list and reset filter
         unfilteredMessageResults.clear();
@@ -576,29 +585,28 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         }
       }
 
-      int startPosition = append ? messageSearchResults.size() - results.size() : 0;
       if (append && !results.isEmpty()) {
         // Notify only about new items for better performance
         int insertedCount = (!selectedFilterTopicIds.isEmpty())
           ? (int) results.stream().filter(r -> selectedFilterTopicIds.contains((long) r.topic.info.forumTopicId)).count()
           : results.size();
         if (insertedCount > 0) {
-          adapter.notifyItemRangeInserted(messageSearchResults.size() - insertedCount, insertedCount);
+          adapter.notifyMessagesInserted(insertedCount);
         }
       } else {
-        adapter.setMessageSearchResults(messageSearchResults, query);
+        adapter.setSearchResults(searchTopicResults, messageSearchResults, query);
       }
-      updateEmptyViewForMessageSearch();
+      updateEmptyViewForSearch();
 
       // Show filter FAB when there are results
       updateFilterFabVisibility();
     });
   }
 
-  private void updateEmptyViewForMessageSearch () {
-    if (messageSearchResults.isEmpty()) {
+  private void updateEmptyViewForSearch () {
+    if (messageSearchResults.isEmpty() && searchTopicResults.isEmpty()) {
       emptyView.setVisibility(View.VISIBLE);
-      emptyView.showInfo(Lang.getString(R.string.NoMessagesFound));
+      emptyView.showInfo(Lang.getString(isSearchingMessages ? R.string.ForumSearching : R.string.NothingFound));
     } else {
       emptyView.setVisibility(View.GONE);
     }
@@ -608,7 +616,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     if (filterTopicButton == null) return;
 
     // Show filter FAB only when in message search mode with results
-    boolean shouldShow = searchInMessages && !unfilteredMessageResults.isEmpty() && inSearchMode();
+    boolean shouldShow = !unfilteredMessageResults.isEmpty() && isSearchingWithQuery();
     filterTopicButton.setVisibility(shouldShow ? View.VISIBLE : View.GONE);
 
     // Reset FAB color if filter was cleared
@@ -666,13 +674,13 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         int lastVisible = manager.findLastVisibleItemPosition();
 
         // Handle message search pagination
-        if (searchInMessages && canLoadMoreMessages && !isSearchingMessages) {
-          if (lastVisible >= messageSearchResults.size() - 5) {
+        if (isSearchingWithQuery()) {
+          if (canLoadMoreMessages && !isSearchingMessages && lastVisible >= adapter.getItemCount() - 5) {
             loadMoreMessages();
           }
         }
         // Handle topic list pagination
-        else if (!searchInMessages && canLoadMore && !isLoading) {
+        else if (canLoadMore && !isLoading) {
           if (lastVisible >= topics.size() - 5) {
             loadMoreTopics();
           }
@@ -713,7 +721,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       Gravity.RIGHT | Gravity.BOTTOM
     );
     filterFabParams.rightMargin = Screen.dp(16f) - padding;
-    filterFabParams.bottomMargin = Screen.dp(80f) - padding; // Above create button
+    filterFabParams.bottomMargin = Screen.dp(16f) - padding; // Takes the place of the create button, which is hidden during search
 
     filterTopicButton = new CircleButton(context);
     filterTopicButton.setId(R.id.btn_filterTopic);
@@ -803,7 +811,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       topics.clear();
       topics.addAll(cachedTopics);
       allTopics = new ArrayList<>(topics);
-      adapter.setTopics(topics, null);
+      adapter.refreshTopics(topics);
       updateEmptyView();
     }
 
@@ -833,7 +841,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
             // rows that actually changed move/redraw, instead of a full visible reset.
             dispatchTopicsDiff(previousTopics);
           } else {
-            adapter.setTopics(topics, null);
+            adapter.refreshTopics(topics);
           }
           isLoading = false;
           updateEmptyView();
@@ -968,7 +976,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
                         forumTopics.nextOffsetMessageId != 0;
           tdlib.updateForumTopicsCache(chatId, allTopics != null ? allTopics : topics);
           if (added > 0 && adapter != null) {
-            adapter.notifyItemRangeInserted(topics.size() - added, added);
+            adapter.topicsInserted(topics.size() - added, added);
           }
           isLoading = false;
         });
@@ -1382,7 +1390,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
             int index = indexOfTopic(topics, topic.info.forumTopicId);
             if (index != -1) {
               topics.remove(index);
-              adapter.notifyItemRemoved(index);
+              adapter.topicRemoved(index);
               updateEmptyView();
             }
             int allIndex = indexOfTopic(allTopics, topic.info.forumTopicId);
@@ -1521,7 +1529,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
       // Show "searching deeper" message
       emptyView.setVisibility(View.VISIBLE);
-      emptyView.showInfo(Lang.getString(R.string.LoadingTopics) + "...");
+      emptyView.showInfo(Lang.getString(R.string.ForumSearching));
 
       // Load more pages
       loadMoreMessages();
@@ -1531,8 +1539,8 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     // Clear pending filter
     pendingFilterTopicIds = null;
 
-    adapter.setMessageSearchResults(messageSearchResults, currentSearchQuery);
-    updateEmptyViewForMessageSearch();
+    adapter.setSearchResults(searchTopicResults, messageSearchResults, currentSearchQuery);
+    updateEmptyViewForSearch();
   }
 
   private void showTopicMuteOptions (TdApi.ForumTopic topic) {
@@ -1611,7 +1619,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
           // Refresh the topic in the list
           for (int i = 0; i < topics.size(); i++) {
             if (topics.get(i).info.forumTopicId == topic.info.forumTopicId) {
-              adapter.notifyItemChanged(i);
+              adapter.topicChanged(i);
               break;
             }
           }
@@ -1683,7 +1691,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       for (int i = 0; i < topics.size(); i++) {
         if (topics.get(i).info.forumTopicId == info.forumTopicId) {
           topics.get(i).info = info;
-          adapter.notifyItemChanged(i);
+          adapter.topicChanged(i);
           break;
         }
       }
@@ -1752,10 +1760,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
                   resortTopicList(allTopics);
                 }
                 if (adapter != null) {
-                  adapter.setTopics(topics, null);
+                  adapter.refreshTopics(topics);
                 }
               } else if (adapter != null) {
-                adapter.notifyItemChanged(foundIndex);
+                adapter.topicChanged(foundIndex);
               }
             }
           });
@@ -1809,10 +1817,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
             resortTopicList(allTopics);
           }
           if (adapter != null) {
-            adapter.setTopics(topics, null);
+            adapter.refreshTopics(topics);
           }
         } else if (adapter != null) {
-          adapter.notifyItemChanged(foundIndex);
+          adapter.topicChanged(foundIndex);
         }
       });
     }
@@ -1831,7 +1839,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         if (topics.get(i).info.forumTopicId == freshTopic.info.forumTopicId) {
           topics.set(i, freshTopic);
           if (adapter != null) {
-            adapter.notifyItemChanged(i);
+            adapter.topicChanged(i);
           }
           break;
         }
@@ -2032,7 +2040,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
           dragFrom = fromPosition;
         }
         dragTo = toPosition;
-        adapter.notifyItemMoved(fromPosition, toPosition);
+        adapter.topicMoved(fromPosition, toPosition);
         return true;
       }
       return false;
@@ -2172,11 +2180,11 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
       if (adapter != null) {
         if (foundIndex == newIndex) {
-          adapter.notifyItemChanged(newIndex);
+          adapter.topicChanged(newIndex);
         } else {
           // Stable sort moved exactly this one row; animate it instead of resetting the list.
-          adapter.notifyItemMoved(foundIndex, newIndex);
-          adapter.notifyItemChanged(newIndex);
+          adapter.topicMoved(foundIndex, newIndex);
+          adapter.topicChanged(newIndex);
         }
       }
     });
@@ -2202,7 +2210,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
         if (topic.lastMessage != null && topic.lastMessage.id == messageId) {
           topic.lastMessage.content = newContent;
           if (adapter != null) {
-            adapter.notifyItemChanged(i);
+            adapter.topicChanged(i);
           }
           break;
         }
@@ -2233,7 +2241,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
                       if (topics.get(j).info.forumTopicId == topicIdInt) {
                         topics.set(j, freshTopic);
                         if (adapter != null) {
-                          adapter.notifyItemChanged(j);
+                          adapter.topicChanged(j);
                         }
                         break;
                       }
@@ -2302,8 +2310,12 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
   // Inner adapter class
   private static class ForumTopicsAdapter extends RecyclerView.Adapter<ForumTopicViewHolder> {
+    private static final int TYPE_ROW = 0, TYPE_HEADER = 1;
+
     private final ForumTopicsController controller;
     private List<TdApi.ForumTopic> topics = new ArrayList<>();
+    // Search results: topics whose name matches, then matching messages, each under a header
+    private List<TdApi.ForumTopic> searchTopics = new ArrayList<>();
     private List<TopicMessageSearchResult> messageSearchResults = new ArrayList<>();
     private boolean isMessageSearchMode = false;
     private String highlightQuery;
@@ -2319,21 +2331,101 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
       notifyDataSetChanged();
     }
 
+    /** A background refresh of the topic list: ignored while search results are on screen. */
+    void refreshTopics (List<TdApi.ForumTopic> topics) {
+      if (isMessageSearchMode) {
+        this.topics = topics;
+      } else {
+        setTopics(topics, null);
+      }
+    }
+
     /** True when the adapter currently renders exactly this topics list instance (no search mode). */
     boolean isShowingTopics (List<TdApi.ForumTopic> topics) {
       return !isMessageSearchMode && this.topics == topics && highlightQuery == null;
     }
 
-    void setMessageSearchResults (List<TopicMessageSearchResult> results, @Nullable String highlightQuery) {
-      this.messageSearchResults = results != null ? results : new ArrayList<>();
+    void setSearchResults (List<TdApi.ForumTopic> foundTopics, List<TopicMessageSearchResult> foundMessages, @Nullable String highlightQuery) {
+      this.searchTopics = foundTopics;
+      this.messageSearchResults = foundMessages;
       this.highlightQuery = highlightQuery;
       this.isMessageSearchMode = true;
       notifyDataSetChanged();
     }
 
+    /** The last {@code count} messages of the search results were just added. */
+    void notifyMessagesInserted (int count) {
+      if (!isMessageSearchMode) {
+        return;
+      }
+      if (count >= messageSearchResults.size()) {
+        // The "Messages" header appears together with the first rows
+        notifyDataSetChanged();
+      } else {
+        notifyItemRangeInserted(getItemCount() - count, count);
+      }
+    }
+
+    // Updates of the topic list address rows by their index in `topics`, which has
+    // nothing to do with the rows on screen while search results are shown: applying
+    // them there redrew wrong rows and could break RecyclerView's bookkeeping.
+    // The list is rebound when search is left.
+
+    void topicChanged (int index) {
+      if (!isMessageSearchMode) {
+        notifyItemChanged(index);
+      }
+    }
+
+    void topicMoved (int fromIndex, int toIndex) {
+      if (!isMessageSearchMode) {
+        notifyItemMoved(fromIndex, toIndex);
+      }
+    }
+
+    void topicRemoved (int index) {
+      if (!isMessageSearchMode) {
+        notifyItemRemoved(index);
+      }
+    }
+
+    void topicsInserted (int index, int count) {
+      if (!isMessageSearchMode) {
+        notifyItemRangeInserted(index, count);
+      }
+    }
+
+    private int topicsHeaderCount () {
+      return searchTopics.isEmpty() ? 0 : 1;
+    }
+
+    private int messagesHeaderPosition () {
+      return messageSearchResults.isEmpty() ? RecyclerView.NO_POSITION : topicsHeaderCount() + searchTopics.size();
+    }
+
+    @Override
+    public int getItemViewType (int position) {
+      if (isMessageSearchMode && ((position == 0 && !searchTopics.isEmpty()) || position == messagesHeaderPosition())) {
+        return TYPE_HEADER;
+      }
+      return TYPE_ROW;
+    }
+
     @NonNull
     @Override
     public ForumTopicViewHolder onCreateViewHolder (@NonNull ViewGroup parent, int viewType) {
+      if (viewType == TYPE_HEADER) {
+        android.widget.TextView header = new org.thunderdog.challegram.widget.NoScrollTextView(parent.getContext());
+        header.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Screen.dp(36f)));
+        header.setGravity(Gravity.CENTER_VERTICAL | Lang.gravity());
+        header.setPadding(Screen.dp(16f), Screen.dp(8f), Screen.dp(16f), 0);
+        header.setSingleLine(true);
+        header.setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 14f);
+        header.setTypeface(org.thunderdog.challegram.tool.Fonts.getRobotoMedium());
+        header.setTextColor(org.thunderdog.challegram.theme.Theme.getColor(ColorId.background_textLight));
+        controller.addThemeTextColorListener(header, ColorId.background_textLight);
+        return new ForumTopicViewHolder(header);
+      }
       ForumTopicView view = new ForumTopicView(parent.getContext());
       view.setLayoutParams(new RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Screen.dp(78f)));
       view.setOnClickListener(controller);
@@ -2343,12 +2435,18 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
     @Override
     public void onBindViewHolder (@NonNull ForumTopicViewHolder holder, int position) {
-      if (isMessageSearchMode) {
-        TopicMessageSearchResult result = messageSearchResults.get(position);
-        holder.bindMessageSearchResult(controller.tdlib, result);
-      } else {
+      if (!isMessageSearchMode) {
         TdApi.ForumTopic topic = topics.get(position);
         holder.bind(controller.tdlib, topic, highlightQuery);
+        return;
+      }
+      final int messagesHeader = messagesHeaderPosition();
+      if (holder.getItemViewType() == TYPE_HEADER) {
+        ((android.widget.TextView) holder.itemView).setText(Lang.getString(position == messagesHeader ? R.string.ForumSearchMessages : R.string.Topics));
+      } else if (messagesHeader != RecyclerView.NO_POSITION && position > messagesHeader) {
+        holder.bindMessageSearchResult(controller.tdlib, messageSearchResults.get(position - messagesHeader - 1));
+      } else {
+        holder.bind(controller.tdlib, searchTopics.get(position - topicsHeaderCount()), highlightQuery);
       }
     }
 
@@ -2375,7 +2473,10 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
     @Override
     public int getItemCount () {
-      return isMessageSearchMode ? messageSearchResults.size() : topics.size();
+      if (!isMessageSearchMode) {
+        return topics.size();
+      }
+      return topicsHeaderCount() + searchTopics.size() + (messageSearchResults.isEmpty() ? 0 : 1 + messageSearchResults.size());
     }
   }
 

@@ -204,6 +204,15 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
   }
 
   public void setTopic (Tdlib tdlib, TdApi.ForumTopic topic, @Nullable String highlightQuery) {
+    setTopic(tdlib, topic, highlightQuery, false);
+  }
+
+  // isMessageResult: the row shows a message found by search (as topic.lastMessage), so the
+  // query is highlighted in the message text and not in the topic name
+  private boolean isMessageResult;
+
+  private void setTopic (Tdlib tdlib, TdApi.ForumTopic topic, @Nullable String highlightQuery, boolean isMessageResult) {
+    this.isMessageResult = isMessageResult;
     this.tdlib = tdlib;
     this.topic = topic;
     this.highlightQuery = highlightQuery;
@@ -268,6 +277,20 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
         String senderName = tdlib.senderName(topic.lastMessage, false, false);
         this.senderText = !StringUtils.isEmpty(senderName) ? senderName : "";
       }
+      if (isMessageResult && !StringUtils.isEmpty(highlightQuery) && messageText != null) {
+        // The row has one line: when the match is further in, start the text shortly before it
+        int matchIndex = messageText.toLowerCase().indexOf(highlightQuery.toLowerCase());
+        if (matchIndex > 24) {
+          int start = matchIndex - 16;
+          int space = messageText.lastIndexOf(' ', start);
+          if (space != -1 && start - space < 12) {
+            start = space + 1;
+          }
+          messageText = "\u2026" + messageText.substring(start);
+          // Entity offsets no longer fit the cut text, so it is drawn as plain text
+          this.previewFormattedText = null;
+        }
+      }
       this.previewText = messageText;
       this.timeText = Lang.timeOrDateShort(topic.lastMessage.date, java.util.concurrent.TimeUnit.SECONDS);
 
@@ -294,7 +317,7 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
     this.timeTextWidth = !StringUtils.isEmpty(timeText) ? timePaint.measureText(timeText) : 0f;
 
     // Check muted state (respects useDefaultMuteFor and parent chat settings)
-    this.isMuted = tdlib.forumTopicNeedsMuteIcon(topic.info.chatId, topic);
+    this.isMuted = !isMessageResult && tdlib.forumTopicNeedsMuteIcon(topic.info.chatId, topic);
 
     // Unread counter - pass muted state for proper badge coloring
     if (topic.unreadCount > 0) {
@@ -391,7 +414,7 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
 
     // Build title Text with emoji support (4-parameter constructor for String)
     if (!StringUtils.isEmpty(titleText)) {
-      Highlight highlight = !StringUtils.isEmpty(highlightQuery) ? Highlight.valueOf(titleText, highlightQuery) : null;
+      Highlight highlight = !isMessageResult && !StringUtils.isEmpty(highlightQuery) ? Highlight.valueOf(titleText, highlightQuery) : null;
       displayTitle = new Text.Builder(
         titleText,
         availWidth,
@@ -431,6 +454,7 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
         TextColorSets.Regular.LIGHT,
         this // textMediaListener for custom emoji loading
       ).singleLine()
+       .highlight(isMessageResult && !StringUtils.isEmpty(highlightQuery) ? Highlight.valueOf(previewFormattedText.text, highlightQuery) : null)
        .ignoreNewLines()
        .build();
     } else if (!StringUtils.isEmpty(previewText)) {
@@ -440,6 +464,7 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
         Paints.robotoStyleProvider(15f),
         TextColorSets.Regular.LIGHT
       ).singleLine()
+       .highlight(isMessageResult && !StringUtils.isEmpty(highlightQuery) ? Highlight.valueOf(previewText, highlightQuery) : null)
        .ignoreNewLines()
        .build();
     } else {
@@ -454,7 +479,17 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
    * Sets the topic view to display a message search result.
    */
   public void setMessageSearchResult (Tdlib tdlib, TdApi.ForumTopic topic, TdApi.Message foundMessage, String highlightQuery) {
-    setTopic(tdlib, topic, highlightQuery);
+    // Same row layout as a topic, but it describes the found message: its sender, text and
+    // date under the name of its topic, without the topic's own counters, draft or pin.
+    // (This used to show the topic row itself, i.e. the topic's latest message.)
+    TdApi.ForumTopic row = new TdApi.ForumTopic();
+    row.info = topic.info;
+    row.lastMessage = foundMessage;
+    row.order = topic.order;
+    row.lastReadInboxMessageId = topic.lastReadInboxMessageId;
+    row.lastReadOutboxMessageId = topic.lastReadOutboxMessageId;
+    row.notificationSettings = topic.notificationSettings;
+    setTopic(tdlib, row, highlightQuery, true);
   }
 
   private void loadTopicIcon () {
@@ -658,7 +693,7 @@ public class ForumTopicView extends BaseView implements TdlibEmojiManager.Watche
     float counterCenterY = height / 2 + Screen.dp(12f);
 
     // Draw lock icon if topic is closed and has no unread messages
-    boolean showLockIcon = topic.info.isClosed && (unreadCounter == null || topic.unreadCount == 0);
+    boolean showLockIcon = !isMessageResult && topic.info.isClosed && (unreadCounter == null || topic.unreadCount == 0);
     if (showLockIcon) {
       int lockIconSize = Screen.dp(18f);
       int lockIconX = textRight - lockIconSize;
