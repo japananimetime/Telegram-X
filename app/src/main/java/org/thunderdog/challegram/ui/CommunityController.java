@@ -40,9 +40,9 @@ import me.vkryl.core.StringUtils;
  * belong to it and, for administrators, a few counters. Data arrives through updateCommunity /
  * updateCommunityFullInfo (cached by TdlibCache); getCommunityFullInfo results are fed into the same cache.
  *
- * FORK-TDLIB: chat list editing (setCommunityChatIsHidden, removeCommunityChat) and the add-chat
- * requests screen use functions from tdlib/source/patches/td-communities.patch; switch to the
- * official methods once TDLib exposes them.
+ * FORK-TDLIB: chat list editing and the add-chat requests screen now use the official API
+ * (formerly tdlib/source/patches/td-communities.patch). The official API has no
+ * setCommunityChatIsHidden: visibility is changed through addCommunityChat, see onLongClick.
  */
 public class CommunityController extends RecyclerViewController<CommunityController.Args> implements View.OnClickListener, View.OnLongClickListener, TdlibCache.CommunityDataChangeListener {
   public static class Args {
@@ -352,7 +352,12 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       new int[] {isHidden ? R.drawable.baseline_visibility_24 : R.drawable.baseline_eye_off_24, R.drawable.baseline_delete_24},
       (itemView, id) -> {
         if (id == R.id.btn_communityChatShow || id == R.id.btn_communityChatHide) {
-          tdlib.send(new TdApi.SetCommunityChatIsHidden(communityId(), chatId, id == R.id.btn_communityChatHide), (ok, error) -> {
+          // TODO(sync-2026-12): the official TDLib has no setCommunityChatIsHidden. addCommunityChat sends the same
+          // server request (communities.togglePeerLink with the visible/hidden flag) for a chat that is already
+          // in the community, but TDLib allows it only for the owner of the chat, while the fork's function
+          // required canEditChatList in the community. For other administrators this fails with
+          // "Have not enough rights" until TDLib gets a dedicated function.
+          tdlib.send(new TdApi.AddCommunityChat(communityId(), chatId, id == R.id.btn_communityChatHide), (ok, error) -> {
             if (error != null) {
               UI.showError(error);
             }

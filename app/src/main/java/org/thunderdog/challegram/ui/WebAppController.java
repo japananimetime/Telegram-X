@@ -1535,7 +1535,7 @@ public class WebAppController extends WebkitController<WebAppController.Args> im
       false,
       new BiometricAuthentication.Callback() {
         @Override
-        public void onAuthenticated (androidx.biometric.BiometricPrompt.AuthenticationResult result, boolean strong) {
+        public void onAuthenticated (boolean strong) {
           UI.post(() -> sendBiometryAuthResult(true, biometricToken != null ? biometricToken : ""));
         }
 

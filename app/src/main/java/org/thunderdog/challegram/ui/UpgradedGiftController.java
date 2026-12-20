@@ -593,7 +593,8 @@ public class UpgradedGiftController extends RecyclerViewController<UpgradedGiftC
   // Export to TON
   // Withdrawing the gift to the TON blockchain (as an NFT on Fragment) requires the
   // user's 2-step verification password: fetch the password state, confirm the
-  // password via PasswordController, then GetUpgradedGiftWithdrawalUrl and open it.
+  // password via PasswordController, then exchange it for a short-lived temporary
+  // password (CreateTemporaryPassword), which GetGiftMintingUrl requires, and open the URL.
   private void exportToTon () {
     final Args args = getArgumentsStrict();
     if (StringUtils.isEmpty(args.receivedGiftId) || isDestroyed()) {
@@ -617,15 +618,23 @@ public class UpgradedGiftController extends RecyclerViewController<UpgradedGiftC
   }
 
   private void requestWithdrawalUrl (String receivedGiftId, String password) {
-    tdlib.send(new TdApi.GetUpgradedGiftWithdrawalUrl(receivedGiftId, password), (result, error) -> runOnUiThreadOptional(() -> {
-      if (error != null) {
-        UI.showError(error);
+    // GetUpgradedGiftWithdrawalUrl(receivedGiftId, password) was replaced by GetGiftMintingUrl(receivedGiftId),
+    // which takes no password and needs a valid temporary password instead. 60 seconds is the minimum lifetime.
+    tdlib.send(new TdApi.CreateTemporaryPassword(password, 60), (passwordState, passwordError) -> {
+      if (passwordError != null) {
+        runOnUiThreadOptional(() -> UI.showError(passwordError));
         return;
       }
-      if (result != null && !StringUtils.isEmpty(result.url)) {
-        tdlib.ui().openUrl(this, result.url, null);
-      }
-    }));
+      tdlib.send(new TdApi.GetGiftMintingUrl(receivedGiftId), (result, error) -> runOnUiThreadOptional(() -> {
+        if (error != null) {
+          UI.showError(error);
+          return;
+        }
+        if (result != null && !StringUtils.isEmpty(result.url)) {
+          tdlib.ui().openUrl(this, result.url, null);
+        }
+      }));
+    });
   }
 
   // Drop original details

@@ -110,7 +110,7 @@ public class TGMessageGiftUpgraded extends TGMessageGiveawayBase {
       upgradedGift.canBeTransferred,
       upgradedGift.transferStarCount,
       upgradedGift.dropOriginalDetailsStarCount,
-      upgradedGift.exportDate
+      upgradedGift.mintDate
     );
     org.thunderdog.challegram.ui.UpgradedGiftController.open(controller(), tdlib, args);
   }

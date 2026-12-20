@@ -29,7 +29,8 @@ abstract class ValidateGitSetupTask : DefaultTask() {
   @TaskAction
   fun validateGitSetup() {
     val mainRepo = requireDir(mainDir.get().asFile)
-    if (!mainRepo.resolve(".git").isDirectory) {
+    // `.git` is a file, not a directory, in a `git worktree` checkout
+    if (!mainRepo.resolve(".git").exists()) {
       fatal("Fetch repository with submodules via git")
     }
     if (mainRepo.absolutePath.any(Char::isWhitespace)) {

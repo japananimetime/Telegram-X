@@ -611,7 +611,7 @@ public class GiftsController extends RecyclerViewController<GiftsController.Args
       if (result != null && result.gift != null) {
         UpgradedGiftController.Args args = new UpgradedGiftController.Args(
           result.gift, result.receivedGiftId, result.canBeTransferred,
-          result.transferStarCount, result.dropOriginalDetailsStarCount, result.exportDate);
+          result.transferStarCount, result.dropOriginalDetailsStarCount, result.mintDate);
         UpgradedGiftController.open(this, tdlib, args);
       }
     }));
@@ -627,7 +627,7 @@ public class GiftsController extends RecyclerViewController<GiftsController.Args
     }
     UpgradedGiftController.Args args = new UpgradedGiftController.Args(
       upgraded, gift.receivedGiftId, gift.canBeTransferred,
-      gift.transferStarCount, gift.dropOriginalDetailsStarCount, gift.exportDate);
+      gift.transferStarCount, gift.dropOriginalDetailsStarCount, gift.mintDate);
     UpgradedGiftController.open(this, tdlib, args);
   }
 

@@ -471,8 +471,8 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
     return false;
   }
 
-  // FORK-TDLIB: setCommunityMemberIsBanned comes from tdlib/source/patches/td-communities.patch;
-  // switch to the official method once TDLib exposes it.
+  // FORK-TDLIB: now uses the official toggleCommunityMemberIsBanned (formerly setCommunityMemberIsBanned
+  // from tdlib/source/patches/td-communities.patch).
 
   /** Community of this chat if the current user may ban the member there, 0 otherwise. */
   private long getCommunityIdForBan (TdApi.ChatMember member) {
@@ -506,7 +506,7 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
       new int[] {R.drawable.baseline_block_24, R.drawable.baseline_cancel_24},
       (itemView, id) -> {
         if (id == R.id.btn_communityBanMember) {
-          tdlib.send(new TdApi.SetCommunityMemberIsBanned(communityId, memberId, true), (ok, error) -> {
+          tdlib.send(new TdApi.ToggleCommunityMemberIsBanned(communityId, memberId, true), (ok, error) -> {
             if (error != null) {
               UI.showError(error);
             } else {

@@ -31,8 +31,8 @@ import me.vkryl.core.StringUtils;
 /**
  * Pending requests to add chats to a community, for administrators who can edit its chat list.
  *
- * FORK-TDLIB: getCommunityAddChatRequests / processCommunityAddChatRequest(s) come from
- * tdlib/source/patches/td-communities.patch; switch to the official methods once TDLib exposes them.
+ * FORK-TDLIB: now uses the official getCommunityAddChatRequests / processCommunityAddChatRequest(s)
+ * (formerly from tdlib/source/patches/td-communities.patch).
  */
 public class CommunityAddChatRequestsController extends RecyclerViewController<CommunityController.Args> implements View.OnClickListener {
   private static final int PAGE_SIZE = 100;
@@ -120,7 +120,7 @@ public class CommunityAddChatRequestsController extends RecyclerViewController<C
         first = false;
         DoubleTextWrapper wrapper = new DoubleTextWrapper(tdlib, chat, true, false);
         wrapper.setAdminSignVisible(false, false);
-        String requestedBy = Lang.getString(R.string.CommunityRequestBy, tdlib.cache().userDisplayName(request.requesterUserId, false, false));
+        String requestedBy = Lang.getString(R.string.CommunityRequestBy, tdlib.cache().userDisplayName(request.senderUserId, false, false));
         wrapper.setForcedSubtitle(request.isHidden ? Lang.getString(R.string.CommunityRequestHidden, requestedBy) : requestedBy);
         items.add(new ListItem(ListItem.TYPE_CHAT_SMALL, R.id.btn_communityRequest).setData(wrapper).setLongId(request.chatId));
       }

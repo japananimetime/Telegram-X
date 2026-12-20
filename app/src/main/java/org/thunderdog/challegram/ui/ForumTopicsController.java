@@ -808,7 +808,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     }
 
     // Then refresh from network in background
-    tdlib.client().send(new TdApi.GetForumTopics(chatId, "", 0, 0, 0, 100), result -> {
+    tdlib.client().send(new TdApi.GetForumTopics(chatId, "", 0, false, false, 0, 0, 0, 100), result -> {
       if (result.getConstructor() == TdApi.ForumTopics.CONSTRUCTOR) {
         TdApi.ForumTopics forumTopics = (TdApi.ForumTopics) result;
         UI.post(() -> {
@@ -944,7 +944,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
 
     // Use the cursor returned by the previous GetForumTopics response (F5),
     // instead of reconstructing offsets from the last topic's lastMessage.
-    tdlib.client().send(new TdApi.GetForumTopics(chatId, "", nextOffsetDate, nextOffsetMessageId, nextOffsetForumTopicId, 100), result -> {
+    tdlib.client().send(new TdApi.GetForumTopics(chatId, "", 0, false, false, nextOffsetDate, nextOffsetMessageId, nextOffsetForumTopicId, 100), result -> {
       if (result.getConstructor() == TdApi.ForumTopics.CONSTRUCTOR) {
         TdApi.ForumTopics forumTopics = (TdApi.ForumTopics) result;
         UI.post(() -> {

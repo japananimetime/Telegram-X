@@ -135,7 +135,8 @@ public class GiftResaleController extends RecyclerViewController<GiftResaleContr
     final String offset = nextOffset;
     final TdApi.UpgradedGiftAttributeId[] attributes = attributeFilter.toArray(new TdApi.UpgradedGiftAttributeId[0]);
     tdlib.send(new TdApi.SearchGiftsForResale(
-      giftId, order, false, false,
+      new long[] {giftId}, "", order, false, false,
+      false, false, false, // no payment filter: gifts sold for Telegram Stars or TON, except the ones sold on-chain
       attributes, offset, PAGE_LIMIT
     ), (result, error) -> runOnUiThreadOptional(() -> {
       isLoading = false;

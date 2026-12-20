@@ -4488,7 +4488,9 @@ public class ProfileController extends ViewController<ProfileController.Args> im
       boolean isForum = toggleForumItem.isSelected();
       // Pass current tabs selection when forum is enabled, false when disabled
       boolean hasForumTabs = isForum && toggleForumTabsItem != null && toggleForumTabsItem.isSelected();
-      changes.add(new TdApi.ToggleSupergroupIsForum(ChatId.toSupergroupId(chat.id), isForum, hasForumTabs));
+      // There is no sidebar layout option in the UI: keep the current value, unless tabs get enabled (the two are mutually exclusive)
+      boolean hasForumSidebar = isForum && !hasForumTabs && supergroup != null && supergroup.hasForumSidebar;
+      changes.add(new TdApi.ToggleSupergroupIsForum(ChatId.toSupergroupId(chat.id), isForum, hasForumTabs, hasForumSidebar));
     }
 
     if (hasSignMessagesChanges || hasShowAuthorsChanges) {

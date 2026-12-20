@@ -141,7 +141,7 @@ public class GroupCallService extends Service implements AudioManager.OnAudioFoc
       }
     }
     PendingIntent contentIntent = PendingIntent.getActivity(UI.getContext(), 0,
-      Intents.valueOfCall(), PendingIntent.FLAG_UPDATE_CURRENT | Intents.mutabilityFlags(false));
+      Intents.valueOfCallInApp(false), PendingIntent.FLAG_UPDATE_CURRENT | Intents.mutabilityFlags(false));
     return new NotificationCompat.Builder(this, CHANNEL_ID)
       .setSmallIcon(R.drawable.baseline_phone_24_white)
       .setContentTitle(Lang.getString(R.string.VoiceChat))
