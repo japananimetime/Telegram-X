@@ -1643,13 +1643,26 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
     });
 
     LinearLayout ll = new LinearLayout(context) {
-      private boolean first;
+      // `first` was never set to true, so on Android 11+ (SOFT_INPUT_STATE_UNCHANGED below)
+      // nothing focused the field or opened the keyboard (#1107).
+      private boolean first = true, needKeyboard = true;
       @Override
       protected void onLayout (boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         if (first && getMeasuredWidth() > 0 && getMeasuredHeight() > 0) {
           first = false;
           Keyboard.show(inputView.getEditText());
+        }
+      }
+
+      @Override
+      public void onWindowFocusChanged (boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        // The first layout pass runs before the dialog window has input focus, and
+        // showSoftInput() is ignored until it does, so ask again once focus arrives.
+        if (hasWindowFocus && needKeyboard) {
+          needKeyboard = false;
+          post(() -> Keyboard.show(inputView.getEditText()));
         }
       }
     };
