@@ -19,6 +19,7 @@ import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
 import org.thunderdog.challegram.telegram.Tdlib;
+import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.telegram.TdlibCache;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.v.CustomRecyclerView;
@@ -97,9 +98,15 @@ public class CommunitiesController extends RecyclerViewController<Void> implemen
     items.add(new ListItem(ListItem.TYPE_EMPTY_OFFSET_SMALL));
     if (communityIds == null) {
       items.add(new ListItem(ListItem.TYPE_PROGRESS));
-    } else if (communityIds.length == 0) {
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunitiesEmpty));
     } else {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_communityCreate, R.drawable.baseline_add_24, R.string.CommunityCreate).setTextColorId(ColorId.textNeutral));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      if (communityIds.length == 0) {
+        items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunitiesEmpty));
+        adapter.setItems(items, false);
+        return;
+      }
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       boolean first = true;
       for (long communityId : communityIds) {
@@ -118,7 +125,12 @@ public class CommunitiesController extends RecyclerViewController<Void> implemen
 
   @Override
   public void onClick (View v) {
-    if (v.getId() == R.id.btn_community) {
+    if (v.getId() == R.id.btn_communityCreate) {
+      // communityId 0: the picker creates a community from the chosen chat
+      CommunityAddChatController c = new CommunityAddChatController(context, tdlib);
+      c.setArguments(new CommunityController.Args(0));
+      navigateTo(c);
+    } else if (v.getId() == R.id.btn_community) {
       ListItem item = (ListItem) v.getTag();
       if (item != null && item.getLongId() != 0) {
         CommunityController c = new CommunityController(context, tdlib);

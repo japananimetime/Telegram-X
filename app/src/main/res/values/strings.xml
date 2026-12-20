@@ -1625,8 +1625,8 @@
   <string name="CommunityChatHide">Hide from members</string>
   <string name="CommunityChatShow">Show to all members</string>
   <string name="CommunityChatRemove">Remove from community</string>
-  <string name="CommunityChatRemoveConfirm">Remove **%1$s** from this community?</string>
-  <string name="CommunityChatsHint">Long-press a chat to hide it or remove it from the community.</string>
+  <string name="CommunityChatRemoveConfirm">Remove %1$s from this community?</string>
+  <string name="CommunityChatsHint">Tap a chat to open it, hide it from members or remove it from the community.</string>
   <string name="CommunityRequestApprove">Approve</string>
   <string name="CommunityRequestDecline">Decline</string>
   <string name="CommunityRequestsApproveAll">Approve all</string>
@@ -1639,9 +1639,9 @@
   <string name="CommunityAddToNone">You haven\'t joined any communities. Create one, or join a chat that belongs to one.</string>
   <string name="CommunityAddToDone">Done. If you can\'t edit this community\'s chats, its administrators will review your request.</string>
   <string name="CommunityRemoveFrom">Remove from community</string>
-  <string name="CommunityRemoveFromConfirm">Remove this chat from **%1$s**?</string>
+  <string name="CommunityRemoveFromConfirm">Remove this chat from %1$s?</string>
   <string name="CommunityBanMember">Ban from community</string>
-  <string name="CommunityBanMemberConfirm">Ban **%1$s** from **%2$s**? They will be banned in every chat of the community.</string>
+  <string name="CommunityBanMemberConfirm">Ban %1$s from %2$s? They will be banned in every chat of the community.</string>
   <string name="CommunityBanMemberDone">Banned from the community</string>
   <string name="CommunityAddChat">Add chat</string>
   <string name="CommunityAddChatEmpty">Nothing to add. Only groups and channels you created, and bots you own, can join a community, and each can belong to one community only.</string>
@@ -1658,8 +1658,8 @@
   <string name="CommunityRightEditChatsShort">chats</string>
   <string name="CommunityRightBanShort">bans</string>
   <string name="CommunityRightPromoteShort">admins</string>
-  <string name="CommunityAdminRightsHeader">What can **%1$s** do in this community?</string>
-  <string name="CommunityPromoteHeader">Make **%1$s** a community administrator who can:</string>
+  <string name="CommunityAdminRightsHeader">What can %1$s do in this community?</string>
+  <string name="CommunityPromoteHeader">Make %1$s a community administrator who can:</string>
   <string name="CommunityAdminRightsDismissHint">Uncheck everything to dismiss this administrator.</string>
   <string name="CommunityAdminSaved">Administrator rights saved</string>
   <string name="CommunityAdminDismissed">Administrator dismissed</string>
@@ -1673,11 +1673,13 @@
   <string name="CommunityPermAddChatsInfo">When this is off, chats that members add wait for an administrator\'s approval.</string>
   <string name="CommunityNotifications">Notifications</string>
   <string name="CommunityCollapse">Show as one entry in the chat list</string>
-  <string name="CommunityCollapseInfo">When this is off, the chats of the community appear separately and the community leaves your chat folders.</string>
+  <string name="CommunityCollapseInfo">When this is off, the chats of the community appear separately and the community leaves your chat folders. Neurogram X doesn\'t draw the single entry in its own chat list yet; the setting applies to your account in other Telegram apps.</string>
   <string name="CommunityDelete">Delete community</string>
   <string name="CommunityDeleteInfo">The chats stay; only the community that groups them is deleted.</string>
-  <string name="CommunityDeleteConfirm">Delete the community **%1$s**? This can\'t be undone.</string>
+  <string name="CommunityDeleteConfirm">Delete the community %1$s? This can\'t be undone.</string>
   <string name="CommunityDeleted">Community deleted</string>
+  <string name="CommunityChatOpen">Open chat</string>
+  <string name="CommunityCreateChooseHint">Choose the first chat of the new community: a group or channel you created, or a bot you own, that isn\'t in a community yet.</string>
 
   <string name="ActionSharingRequestExpired">Sharing request has expired</string>
   <string name="ActionSharingRequestOut">You suggested to enable sharing in this chat</string>

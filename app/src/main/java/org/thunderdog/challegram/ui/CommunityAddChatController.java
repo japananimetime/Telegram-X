@@ -16,6 +16,8 @@ import android.content.Context;
 import android.view.View;
 import android.widget.Toast;
 
+import androidx.annotation.Nullable;
+import me.vkryl.core.StringUtils;
 import org.drinkless.tdlib.TdApi;
 import org.thunderdog.challegram.R;
 import org.thunderdog.challegram.core.Lang;
@@ -61,7 +63,12 @@ public class CommunityAddChatController extends RecyclerViewController<Community
 
   @Override
   public CharSequence getName () {
-    return Lang.getString(R.string.CommunityAddChat);
+    return Lang.getString(isCreateMode() ? R.string.CommunityCreate : R.string.CommunityAddChat);
+  }
+
+  /** Without a community the chosen chat becomes the first chat of a new one. */
+  private boolean isCreateMode () {
+    return communityId() == 0;
   }
 
   @Override
@@ -186,7 +193,7 @@ public class CommunityAddChatController extends RecyclerViewController<Community
         items.add(new ListItem(ListItem.TYPE_CHAT_SMALL, R.id.btn_communityCandidate).setData(wrapper).setLongId(chatId));
       }
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunityAddChatHint));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, isCreateMode() ? R.string.CommunityCreateChooseHint : R.string.CommunityAddChatHint));
     }
     adapter.setItems(items, false);
   }
@@ -203,6 +210,22 @@ public class CommunityAddChatController extends RecyclerViewController<Community
       return;
     }
     final long chatId = item.getLongId();
+    if (isCreateMode()) {
+      String title = ChatId.isUserChat(chatId) ? tdlib.cache().userName(ChatId.toUserId(chatId)) : tdlib.chatTitle(chatId);
+      openInputAlert(Lang.getString(R.string.CommunityCreate), Lang.getString(R.string.CommunityName), R.string.Create, R.string.Cancel, title, (inputView, result) -> {
+        final String name = result.trim();
+        if (StringUtils.isEmpty(name)) {
+          return false;
+        }
+        chooseVisibility(chatId, name);
+        return true;
+      }, true);
+      return;
+    }
+    chooseVisibility(chatId, null);
+  }
+
+  private void chooseVisibility (final long chatId, final @Nullable String newCommunityName) {
     showOptions(Lang.getString(R.string.CommunityCreateVisibility),
       new int[] {R.id.btn_communityVisibleAll, R.id.btn_communityVisibleAdmins},
       new String[] {Lang.getString(R.string.CommunityCreateVisible), Lang.getString(R.string.CommunityCreateHidden)},
@@ -210,28 +233,43 @@ public class CommunityAddChatController extends RecyclerViewController<Community
       new int[] {R.drawable.baseline_group_24, R.drawable.baseline_stars_24},
       (itemView, optionId) -> {
         if (optionId == R.id.btn_communityVisibleAll || optionId == R.id.btn_communityVisibleAdmins) {
-          addChat(chatId, optionId == R.id.btn_communityVisibleAdmins);
+          addChat(chatId, optionId == R.id.btn_communityVisibleAdmins, newCommunityName);
         }
         return true;
       });
   }
 
-  private void addChat (long chatId, boolean isHidden) {
+  private void addChat (long chatId, boolean isHidden, @Nullable String newCommunityName) {
     if (ChatId.isUserChat(chatId)) {
       // TDLib must know the bot's private chat before it can be referenced by chat identifier.
       tdlib.send(new TdApi.CreatePrivateChat(ChatId.toUserId(chatId), true), (chat, error) -> {
         if (error != null) {
           UI.showError(error);
         } else {
-          sendAddChat(chat.id, isHidden);
+          sendAddChat(chat.id, isHidden, newCommunityName);
         }
       });
     } else {
-      sendAddChat(chatId, isHidden);
+      sendAddChat(chatId, isHidden, newCommunityName);
     }
   }
 
-  private void sendAddChat (long chatId, boolean isHidden) {
+  private void sendAddChat (long chatId, boolean isHidden, @Nullable String newCommunityName) {
+    if (newCommunityName != null) {
+      tdlib.send(new TdApi.CreateCommunity(newCommunityName, chatId, isHidden), (created, error) -> runOnUiThreadOptional(() -> {
+        if (error != null) {
+          UI.showError(error);
+        } else {
+          UI.showToast(R.string.CommunityCreated, Toast.LENGTH_SHORT);
+          CommunityController c = new CommunityController(context, tdlib);
+          c.setArguments(new CommunityController.Args(created.id));
+          // The picker has done its job: Back from the new community goes to the list
+          c.addOneShotFocusListener(() -> c.destroyStackItemById(R.id.controller_communityAddChat));
+          navigateTo(c);
+        }
+      }));
+      return;
+    }
     tdlib.send(new TdApi.AddCommunityChat(communityId(), chatId, isHidden), (ok, error) -> runOnUiThreadOptional(() -> {
       if (error != null) {
         UI.showError(error);
