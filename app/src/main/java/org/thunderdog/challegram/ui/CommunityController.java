@@ -35,6 +35,8 @@ import org.thunderdog.challegram.v.CustomRecyclerView;
 import java.util.ArrayList;
 
 import me.vkryl.core.StringUtils;
+import me.vkryl.core.collection.IntList;
+import org.thunderdog.challegram.util.StringList;
 
 /**
  * Shows a Telegram community: its name and photo, the current user's role, the chats that
@@ -373,7 +375,10 @@ public class CommunityController extends RecyclerViewController<CommunityControl
     if (viewId == R.id.btn_communityChat) {
       ListItem item = (ListItem) v.getTag();
       if (item != null && item.getLongId() != 0) {
-        tdlib.ui().openChat(this, item.getLongId(), null);
+        // Those who manage the chat list get the actions on a plain tap; a long-press alone was too easy to miss
+        if (!showChatOptions(item.getLongId(), true)) {
+          tdlib.ui().openChat(this, item.getLongId(), null);
+        }
       }
     } else if (viewId == R.id.btn_communityRename) {
       renameCommunity();
@@ -445,12 +450,15 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       return false;
     }
     ListItem item = (ListItem) v.getTag();
+    return item != null && showChatOptions(item.getLongId(), false);
+  }
+
+  private boolean showChatOptions (final long chatId, boolean withOpen) {
     TdApi.Community community = tdlib.cache().community(communityId());
     TdApi.CommunityFullInfo fullInfo = tdlib.cache().communityFull(communityId());
-    if (item == null || fullInfo == null || !canEditChatList(community)) {
+    if (fullInfo == null || !canEditChatList(community)) {
       return false;
     }
-    final long chatId = item.getLongId();
     TdApi.CommunityChat communityChat = null;
     for (TdApi.CommunityChat chat : fullInfo.chats) {
       if (chat.chatId == chatId) {
@@ -462,13 +470,29 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       return false;
     }
     final boolean isHidden = communityChat.isHidden;
-    showOptions(tdlib.chatTitle(chatId),
-      new int[] {isHidden ? R.id.btn_communityChatShow : R.id.btn_communityChatHide, R.id.btn_communityChatRemove},
-      new String[] {Lang.getString(isHidden ? R.string.CommunityChatShow : R.string.CommunityChatHide), Lang.getString(R.string.CommunityChatRemove)},
-      new int[] {OptionColor.NORMAL, OptionColor.RED},
-      new int[] {isHidden ? R.drawable.baseline_visibility_24 : R.drawable.baseline_eye_off_24, R.drawable.baseline_delete_24},
+    IntList ids = new IntList(3);
+    StringList strings = new StringList(3);
+    IntList colors = new IntList(3);
+    IntList icons = new IntList(3);
+    if (withOpen) {
+      ids.append(R.id.btn_communityChatOpen);
+      strings.append(R.string.CommunityChatOpen);
+      colors.append(OptionColor.NORMAL);
+      icons.append(R.drawable.baseline_forum_24);
+    }
+    ids.append(isHidden ? R.id.btn_communityChatShow : R.id.btn_communityChatHide);
+    strings.append(isHidden ? R.string.CommunityChatShow : R.string.CommunityChatHide);
+    colors.append(OptionColor.NORMAL);
+    icons.append(isHidden ? R.drawable.baseline_visibility_24 : R.drawable.baseline_eye_off_24);
+    ids.append(R.id.btn_communityChatRemove);
+    strings.append(R.string.CommunityChatRemove);
+    colors.append(OptionColor.RED);
+    icons.append(R.drawable.baseline_delete_24);
+    showOptions(tdlib.chatTitle(chatId), ids.get(), strings.get(), colors.get(), icons.get(),
       (itemView, id) -> {
-        if (id == R.id.btn_communityChatShow || id == R.id.btn_communityChatHide) {
+        if (id == R.id.btn_communityChatOpen) {
+          tdlib.ui().openChat(this, chatId, null);
+        } else if (id == R.id.btn_communityChatShow || id == R.id.btn_communityChatHide) {
           // TODO(sync-2026-12): the official TDLib has no setCommunityChatIsHidden. addCommunityChat sends the same
           // server request (communities.togglePeerLink with the visible/hidden flag) for a chat that is already
           // in the community, but TDLib allows it only for the owner of the chat, while the fork's function

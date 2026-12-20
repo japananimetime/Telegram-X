@@ -1672,6 +1672,8 @@
   <item type="id" name="btn_communityNotifications" />
   <item type="id" name="btn_communityDelete" />
   <item type="id" name="btn_communityPromoteMember" />
+  <item type="id" name="btn_communityCreate" />
+  <item type="id" name="btn_communityChatOpen" />
   <item type="id" name="btn_giftToggleSaved" />
   <item type="id" name="btn_giftTogglePinned" />
   <item type="id" name="btn_giftSettings" />
