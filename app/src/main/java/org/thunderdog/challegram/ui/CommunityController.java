@@ -27,6 +27,7 @@ import org.thunderdog.challegram.data.TD;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibAccentColor;
 import org.thunderdog.challegram.telegram.TdlibCache;
+import org.thunderdog.challegram.telegram.TdlibUi;
 import org.thunderdog.challegram.theme.ColorId;
 import org.thunderdog.challegram.tool.UI;
 import org.thunderdog.challegram.v.CustomRecyclerView;
@@ -81,8 +82,17 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       protected void setValuedSetting (ListItem item, SettingView view, boolean isUpdate) {
         TdApi.CommunityFullInfo fullInfo = tdlib.cache().communityFull(communityId());
         final int itemId = item.getId();
-        // Administrators and banned users can't be listed (no server call yet): show them as plain counters.
-        view.setClickable(itemId == R.id.btn_communityAddRequests);
+        TdApi.Community community = tdlib.cache().community(communityId());
+        if (itemId == R.id.btn_communityPermAddChats) {
+          view.getToggler().setRadioEnabled(community != null && community.permissions != null && community.permissions.canEditChatList, isUpdate);
+          return;
+        } else if (itemId == R.id.btn_communityCollapse) {
+          view.getToggler().setRadioEnabled(community != null && community.areChatsCollapsed, isUpdate);
+          return;
+        } else if (itemId == R.id.btn_communityNotifications) {
+          view.getToggler().setRadioEnabled(!isMuted(fullInfo), isUpdate);
+          return;
+        }
         if (fullInfo == null) {
           view.setData(null);
         } else if (itemId == R.id.btn_communityAdmins) {
@@ -159,6 +169,44 @@ public class CommunityController extends RecyclerViewController<CommunityControl
         return ((TdApi.CommunityMemberStatusAdministrator) community.status).rights.canChangeInfo;
     }
     return false;
+  }
+
+  static boolean canPromoteMembers (@Nullable TdApi.Community community) {
+    if (community == null || community.status == null || !community.haveAccess) {
+      return false;
+    }
+    switch (community.status.getConstructor()) {
+      case TdApi.CommunityMemberStatusCreator.CONSTRUCTOR:
+        return true;
+      case TdApi.CommunityMemberStatusAdministrator.CONSTRUCTOR:
+        return ((TdApi.CommunityMemberStatusAdministrator) community.status).rights.canPromoteMembers;
+    }
+    return false;
+  }
+
+  static boolean canBanMembers (@Nullable TdApi.Community community) {
+    if (community == null || community.status == null || !community.haveAccess) {
+      return false;
+    }
+    switch (community.status.getConstructor()) {
+      case TdApi.CommunityMemberStatusCreator.CONSTRUCTOR:
+        return true;
+      case TdApi.CommunityMemberStatusAdministrator.CONSTRUCTOR:
+        return ((TdApi.CommunityMemberStatusAdministrator) community.status).rights.canBanMembers;
+    }
+    return false;
+  }
+
+  private static boolean isCreator (@Nullable TdApi.Community community) {
+    return community != null && community.haveAccess && community.status != null && community.status.getConstructor() == TdApi.CommunityMemberStatusCreator.CONSTRUCTOR;
+  }
+
+  private static boolean isMember (@Nullable TdApi.Community community) {
+    return canAddChats(community);
+  }
+
+  private static boolean isMuted (@Nullable TdApi.CommunityFullInfo fullInfo) {
+    return fullInfo != null && fullInfo.notificationSettings != null && !fullInfo.notificationSettings.useDefaultMuteFor && fullInfo.notificationSettings.muteFor > 0;
   }
 
   static boolean canEditChatList (@Nullable TdApi.Community community) {
@@ -245,8 +293,22 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityBanned, R.drawable.baseline_block_24, R.string.CommunityBanned));
       items.add(new ListItem(ListItem.TYPE_SEPARATOR));
       items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityAddRequests, R.drawable.baseline_group_add_24, R.string.CommunityAddChatRequests));
+      if (canBanMembers(community)) {
+        // TDLib: changing member permissions needs the right to ban members
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityPermAddChats, 0, R.string.CommunityPermAddChats));
+      }
       items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunityAdminInfo));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, canBanMembers(community) ? R.string.CommunityPermAddChatsInfo : R.string.CommunityAdminInfo));
+    }
+
+    if (fullInfo != null && isMember(community)) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityNotifications, 0, R.string.CommunityNotifications));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityCollapse, 0, R.string.CommunityCollapse));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunityCollapseInfo));
     }
 
     items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.CommunityChats));
@@ -294,6 +356,12 @@ public class CommunityController extends RecyclerViewController<CommunityControl
         }
       }
     }
+    if (isCreator(community)) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_communityDelete, R.drawable.baseline_delete_forever_24, R.string.CommunityDelete).setTextColorId(ColorId.textNegative));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunityDeleteInfo));
+    }
     adapter.setItems(items, false);
   }
 
@@ -313,6 +381,55 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       CommunityAddChatController c = new CommunityAddChatController(context, tdlib);
       c.setArguments(new CommunityController.Args(communityId()));
       navigateTo(c);
+    } else if (viewId == R.id.btn_communityAdmins || viewId == R.id.btn_communityBanned) {
+      final boolean banned = viewId == R.id.btn_communityBanned;
+      TdApi.Community community = tdlib.cache().community(communityId());
+      if (banned && !canBanMembers(community)) {
+        // TDLib gives the banned list only to those who may ban
+        UI.showToast(R.string.CommunityBannedNoAccess, android.widget.Toast.LENGTH_SHORT);
+        return;
+      }
+      CommunityMembersController c = new CommunityMembersController(context, tdlib);
+      c.setArguments(new CommunityMembersController.Args(communityId(), banned ? CommunityMembersController.MODE_BANNED : CommunityMembersController.MODE_ADMINISTRATORS));
+      navigateTo(c);
+    } else if (viewId == R.id.btn_communityPermAddChats) {
+      final boolean value = adapter.toggleView(v);
+      tdlib.send(new TdApi.SetCommunityPermissions(communityId(), new TdApi.CommunityPermissions(value)), (ok, error) -> {
+        if (error != null) {
+          UI.showError(error);
+          runOnUiThreadOptional(() -> adapter.updateValuedSettingById(R.id.btn_communityPermAddChats));
+        }
+      });
+    } else if (viewId == R.id.btn_communityCollapse) {
+      final boolean value = adapter.toggleView(v);
+      tdlib.send(new TdApi.ToggleCommunityAreChatsCollapsed(communityId(), value), (ok, error) -> {
+        if (error != null) {
+          UI.showError(error);
+          runOnUiThreadOptional(() -> adapter.updateValuedSettingById(R.id.btn_communityCollapse));
+        }
+      });
+    } else if (viewId == R.id.btn_communityNotifications) {
+      TdApi.CommunityFullInfo fullInfo = tdlib.cache().communityFull(communityId());
+      if (fullInfo == null || fullInfo.notificationSettings == null) {
+        return;
+      }
+      final boolean enabled = adapter.toggleView(v);
+      TdApi.ChatNotificationSettings settings = fullInfo.notificationSettings;
+      settings.useDefaultMuteFor = false;
+      settings.muteFor = enabled ? 0 : TdlibUi.MUTE_FOREVER;
+      tdlib.send(new TdApi.SetCommunityNotificationSettings(communityId(), settings), (ok, error) -> {
+        if (error != null) {
+          UI.showError(error);
+        }
+        // The cached copy was changed in place: ask for the real state either way
+        tdlib.send(new TdApi.GetCommunityFullInfo(communityId()), (info, infoError) -> {
+          if (info != null) {
+            tdlib.cache().onCommunityFullInfoLoaded(communityId(), info);
+          }
+        });
+      });
+    } else if (viewId == R.id.btn_communityDelete) {
+      deleteCommunity();
     } else if (viewId == R.id.btn_communityAddRequests) {
       if (canEditChatList(tdlib.cache().community(communityId()))) {
         CommunityAddChatRequestsController c = new CommunityAddChatRequestsController(context, tdlib);
@@ -382,6 +499,33 @@ public class CommunityController extends RecyclerViewController<CommunityControl
         return true;
       });
     return true;
+  }
+
+  private void deleteCommunity () {
+    TdApi.Community community = tdlib.cache().community(communityId());
+    if (!isCreator(community)) {
+      return;
+    }
+    showOptions(Lang.getStringBold(R.string.CommunityDeleteConfirm, community.name),
+      new int[] {R.id.btn_communityDelete, R.id.btn_cancel},
+      new String[] {Lang.getString(R.string.CommunityDelete), Lang.getString(R.string.Cancel)},
+      new int[] {OptionColor.RED, OptionColor.NORMAL},
+      new int[] {R.drawable.baseline_delete_forever_24, R.drawable.baseline_cancel_24},
+      (itemView, id) -> {
+        if (id == R.id.btn_communityDelete) {
+          tdlib.send(new TdApi.DeleteCommunity(communityId()), (ok, error) -> {
+            if (error != null) {
+              UI.showError(error);
+            } else {
+              runOnUiThreadOptional(() -> {
+                UI.showToast(R.string.CommunityDeleted, android.widget.Toast.LENGTH_SHORT);
+                navigateBack();
+              });
+            }
+          });
+        }
+        return true;
+      });
   }
 
   private void renameCommunity () {
