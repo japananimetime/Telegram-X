@@ -36,7 +36,8 @@ object Config {
     "avfilter",
     "avutil"
   )
-  val SUPPORTED_ABI = arrayOf("armeabi-v7a", "arm64-v8a", "x86_64", "x86")
+
+  const val OPUS_DNN_WEIGHTS_ASSET = "opus_dnn_weights.bin"
 }
 
 data class PullRequest (
@@ -60,7 +61,8 @@ data class BuildVersions(
   val targetSdkVersion: Int,
   val buildToolsVersion: String,
   val legacyNdkVersion: String,
-  val primaryNdkVersion: String
+  val primaryNdkVersion: String,
+  val rustVersion: String
 ) {
   constructor(version: Properties) : this(
     compileSdkVersion =
@@ -72,12 +74,15 @@ data class BuildVersions(
     legacyNdkVersion =
       version.getOrThrow("version.ndk_legacy"),
     primaryNdkVersion =
-      version.getOrThrow("version.ndk_primary")
+      version.getOrThrow("version.ndk_primary"),
+    rustVersion =
+      version.getOrThrow("version.rust")
   )
 }
 
 data class ApplicationConfig(
   val sdkDir: String,
+  val rustDir: String,
   val msys2Dir: String,
 
   val applicationName: String,
@@ -90,6 +95,8 @@ data class ApplicationConfig(
 
   val isExperimentalBuild: Boolean,
   val isHuaweiBuild: Boolean,
+  val googleServicesFile: String?,
+  val useLegacyFcmToken: Boolean,
   val forceOptimize: Boolean,
   val doNotObfuscate: Boolean,
   val build: BuildVersions,
@@ -123,7 +130,7 @@ data class Keystore(
 ) {
   constructor(configPath: String) : this(loadProperties(configPath))
   constructor(file: File) : this(loadProperties(file))
-  constructor(config: org.jetbrains.kotlin.konan.properties.Properties) : this(
+  constructor(config: Properties) : this(
     file = File(config.getOrThrow("keystore.file")),
     password = config.getOrThrow("keystore.password"),
     keyAlias = config.getOrThrow("key.alias"),
@@ -131,18 +138,24 @@ data class Keystore(
   )
 }
 
-enum class Abi {
-  UNIVERSAL,
-  ARMEABI_V7A,
-  ARM64_V8A,
-  X86,
-  X64;
+enum class Abi(
+  val versionCode: Int
+) {
+  // do not change: multi-abi APKs intentionally share the same version code
+  UNIVERSAL(0),
+  ARM(0),
+  INTEL(0),
 
-  val minSdk: Int
+  ARMEABI_V7A(1),
+  ARM64_V8A(2),
+  X86(3),
+  X64(4);
+
+  val isSingleAbi: Boolean
     get() =
       when (this) {
-        ARM64_V8A, X64 -> 21
-        else -> Config.MIN_SDK_VERSION
+        UNIVERSAL, ARM, INTEL -> false
+        else -> true
       }
 
   fun toDisplayName(): String =
@@ -160,17 +173,24 @@ enum class Abi {
       if (abi.isEmpty() || abi == "all") {
         FILTERS
       } else {
-        toFilters(fromFilter(abi))
+        val abiFilters = abi
+          .split(',')
+          .flatMap {
+            toFilters(fromFilter(it.trim()))
+          }
+        FILTERS.filter {
+          it in abiFilters
+        }
       }
 
     fun toFilters(abi: Abi): List<String> =
       FILTERS.let { abiFilters ->
         abiFilters.filter { abiFilter ->
           when (abiFilter) {
-            "arm64-v8a" -> abi == ARM64_V8A || abi == UNIVERSAL
-            "armeabi-v7a" -> abi == ARMEABI_V7A || abi == UNIVERSAL
-            "x86_64" -> abi == X64
-            "x86" -> abi == X86
+            "arm64-v8a" -> abi == ARM64_V8A || abi == ARM || abi == UNIVERSAL
+            "armeabi-v7a" -> abi == ARMEABI_V7A || abi == ARM || abi == UNIVERSAL
+            "x86_64" -> abi == X64 || abi == INTEL || abi == UNIVERSAL
+            "x86" -> abi == X86 || abi == INTEL || abi == UNIVERSAL
             else -> {
               fatal("Unknown abi argument: $abi")
             }
@@ -180,7 +200,14 @@ enum class Abi {
 
     fun fromFilters(abiFilters: List<String>): Abi =
       if (abiFilters.isEmpty() || abiFilters.size > 1) {
-        UNIVERSAL
+        when (abiFilters.size) {
+          2 if abiFilters.containsAll(listOf("arm64-v8a", "armeabi-v7a")) ->
+            ARM
+          2 if abiFilters.containsAll(listOf("x86", "x86_64")) ->
+            INTEL
+          else ->
+            UNIVERSAL
+        }
       } else {
         fromFilter(abiFilters[0])
       }
@@ -191,7 +218,9 @@ enum class Abi {
         "arm64", "arm64-v8a" -> ARM64_V8A
         "x86" -> X86
         "x64", "x86_64" -> X64
-        "all", "arm", "universal" -> UNIVERSAL
+        "all", "universal" -> UNIVERSAL
+        "arm" -> ARM
+        "intel" -> INTEL
         else -> {
           fatal("Unknown abi filter: $abiFilter")
         }
@@ -208,8 +237,8 @@ data class SdkVariant(
   val isLatest: Boolean =
     flavor == "latest"
 
-  val isTens: Boolean =
-    flavor == "tens"
+  val isNop: Boolean =
+    flavor == "nop"
   val isMarshmallow: Boolean =
     flavor == "marshmallow"
   val isLollipop: Boolean =
@@ -222,6 +251,17 @@ data class SdkVariant(
 
   val usesLegacyNdk: Boolean =
     isLegacy
+
+  fun supportsSdk(sdk: Int): Boolean =
+    (maxSdk ?: Int.MAX_VALUE) >= sdk
+
+  // ART uses baseline profiles starting with Android 7.0
+  val usesBaselineProfile: Boolean =
+    supportsSdk(24)
+
+  // Devices that run pointer authentication and BTI come with Android 12 or newer
+  val usesBranchProtection: Boolean =
+    supportsSdk(31)
 }
 
 object Sdk {
@@ -249,7 +289,7 @@ object Sdk {
       maxSdk = 23
     )),
     Pair(NOUGAT_OREO_PIE, SdkVariant(
-      flavor = "tens",
+      flavor = "nop",
       minSdk = 24,
       maxSdk = 28,
       displayName = "nougatOreoPie"

@@ -1936,6 +1936,7 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
         if (footerView != null) {
           footerView.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, Screen.dp(56f) + extraBottomInsetWithoutIme, Gravity.BOTTOM));
           Views.setPaddingBottom(footerView, extraBottomInsetWithoutIme);
+          Views.setBottomMargin(recyclerView, Screen.dp(56f) + extraBottomInsetWithoutIme);
         }
         Views.applyBottomInset(recyclerView, footerView == null ? extraBottomInsetWithoutIme : 0);
         Views.setBottomMargin(shadowView, Screen.dp(56f) + extraBottomInsetWithoutIme);
@@ -3502,6 +3503,19 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
     onFocusStateChanged();
     notifyFocusChanged(true);
     context.addKeyEventListener(this);
+    if (tdlib != null && tdlib.isUnauthorized() &&
+      (!context.hasTdlib() || context.currentTdlib() != tdlib)) {
+      context.setScreenTdlib(tdlib);
+    }
+    if (Config.ENABLE_TEST_HOOKS) {
+      updateScreenMarker();
+    }
+  }
+
+  private void releaseScreenTdlib () {
+    if (tdlib != null && context.screenTdlib() == tdlib) {
+      context.setScreenTdlib(null);
+    }
   }
 
   protected final void trackUserActivity () {
@@ -3524,6 +3538,7 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
     onFocusStateChanged();
     notifyFocusChanged(false);
     context.removeKeyEventListener(this);
+    releaseScreenTdlib();
   }
 
   @CallSuper
@@ -3568,6 +3583,10 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
 
   public boolean allowLayerTypeChanges () {
     return true;
+  }
+
+  public View getNavigationLayerView () {
+    return getValue();
   }
 
   public boolean preventRootInteractions () {
@@ -3636,16 +3655,36 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
   }
 
   protected final View newStartupMarker () {
+    return newTestMarker(R.id.startup_marker);
+  }
+
+  private View newTestMarker (@IdRes int id) {
     View marker = new View(context) {
       @Override
       public boolean onTouchEvent (MotionEvent event) {
         return false;
       }
     };
-    marker.setId(R.id.startup_marker);
+    marker.setId(id);
     marker.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
     marker.setLayoutParams(FrameLayoutFix.newParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL));
     return marker;
+  }
+
+  private void updateScreenMarker () {
+    ViewGroup rootView = context.getRootView();
+    View marker = rootView.findViewById(R.id.screen_marker);
+    if (marker == null) {
+      marker = newTestMarker(R.id.screen_marker);
+      rootView.addView(marker);
+    }
+    String screenName;
+    try {
+      screenName = context.getResources().getResourceEntryName(getId());
+    } catch (Throwable t) {
+      screenName = getClass().getSimpleName();
+    }
+    marker.setContentDescription(screenName);
   }
 
   @Override
@@ -3662,6 +3701,10 @@ public abstract class ViewController<T> implements Future<View>, ThemeChangeList
       }
       if (contentView != null && tdlib != null) {
         tdlib.decrementUiReferenceCount();
+      }
+      if (isFocused()) {
+        // The next screen of a login, e.g. the password's, destroys the code's in its onFocus
+        releaseScreenTdlib();
       }
       unsubscribeFromControllerUpdates();
       View view = getCustomHeaderCell();

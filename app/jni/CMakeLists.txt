@@ -6,10 +6,6 @@ if(NOT ANDROID_NDK_MAJOR OR NOT ANDROID_NDK_REVISION)
   message(FATAL_ERROR "Unknown NDK: r${ANDROID_NDK_MAJOR} (${ANDROID_NDK_REVISION})")
 endif()
 
-if (NOT TGX_FLAVOR MATCHES "^(legacy|lollipop|marshmallow|latest)$")
-  message(FATAL_ERROR "Unknown flavor: ${TGX_FLAVOR}")
-endif()
-
 if (NOT DEFINED ANDROID_MIN_SDK_VERSION)
   message(FATAL_ERROR "ANDROID_MIN_SDK_VERSION is not set")
 endif()
@@ -30,10 +26,10 @@ set(THIRDPARTY_DIR "${PROJECT_SOURCE_DIR}/third_party")
 set(TDLIB_DIR "${TGX_ROOT_DIR}/tdlib")
 set(UTILS_DIR "${THIRDPARTY_DIR}/jni-utils")
 
-if(${TGX_FLAVOR} STREQUAL "legacy")
-  set(ENABLE_TGVOIP no)
-else()
+if(ANDROID_MIN_SDK_VERSION GREATER_EQUAL 21)
   set(ENABLE_TGVOIP yes)
+else()
+  set(ENABLE_TGVOIP no)
 endif()
 
 # Using webp only if building for 32-bit platform
@@ -64,6 +60,11 @@ set(CMAKE_BUILD_WITH_INSTALL_RPATH ON)
 if (${IS_ARM_FAMILY})
   enable_language(ASM)
 else()
+  if (NOT TGX_NASM)
+    message(FATAL_ERROR "TGX_NASM is not set")
+  endif()
+  # The NDK's toolchain file sets its yasm, which -DCMAKE_ASM_NASM_COMPILER doesn't override
+  set(CMAKE_ASM_NASM_COMPILER "${TGX_NASM}")
   enable_language(ASM_NASM)
 endif()
 set(ORIGINAL_CMAKE_ASM_FLAGS "${CMAKE_ASM_FLAGS}")
@@ -76,11 +77,18 @@ add_compile_options(
   "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-flto=full>"
 )
 
+file(REAL_PATH "${ANDROID_NDK}" ANDROID_NDK_REAL_PATH) # @MadeByLLM("opus-5.5")
+
 add_compile_options(
   "$<$<COMPILE_LANGUAGE:C,CXX,ASM>:-ffile-prefix-map=${TGX_ROOT_DIR}/=>"
   "$<$<COMPILE_LANGUAGE:C,CXX,ASM>:-ffile-prefix-map=${ANDROID_NDK}/=ndk/>"
+  "$<$<COMPILE_LANGUAGE:C,CXX,ASM>:-ffile-prefix-map=${ANDROID_NDK_REAL_PATH}/=ndk/>" # @MadeByLLM("opus-5.5")
   "$<$<COMPILE_LANGUAGE:C,CXX,ASM>:-ffile-prefix-map=${CMAKE_BINARY_DIR}=.cxx>"
 )
+
+if (${ANDROID_ABI} STREQUAL "arm64-v8a" AND TGX_BRANCH_PROTECTION)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,ASM>:-mbranch-protection=standard>")
+endif()
 
 if (ANDROID_MIN_SDK_VERSION GREATER_EQUAL 30)
   add_link_options(
@@ -155,11 +163,21 @@ endif()
 # opusfile
 include("${PROJECT_SOURCE_DIR}/BuildOpusfile.cmake")
 
-# rlottie
-include("${PROJECT_SOURCE_DIR}/BuildRlottie.cmake")
+# tlottie
+set(TLOTTIE_LIB_PATH "${TLOTTIE_DIR}/${ANDROID_ABI}/lib/libtlottie.a")
+add_library(tlottie STATIC IMPORTED)
+set_target_properties(tlottie PROPERTIES IMPORTED_LOCATION "${TLOTTIE_LIB_PATH}")
+target_include_directories(tlottie INTERFACE "${THIRDPARTY_DIR}/tlottie/include")
+if(NOT EXISTS "${TLOTTIE_LIB_PATH}")
+  message(WARNING
+    "Missing dependency: tlottie. Run :app:buildTlottie or Refresh Linked C++ Projects")
+endif()
 
 # lz4
 include("${PROJECT_SOURCE_DIR}/BuildLz4.cmake")
+
+# libprisma
+include("${PROJECT_SOURCE_DIR}/BuildPrisma.cmake")
 
 # webp
 if (${USE_WEBP})
@@ -203,8 +221,10 @@ set(NATIVE_SOURCES
   utils.cpp
   image.c
   gif.cpp
+  encoders.cpp
   views.c
   bridge.cpp
+  syntax.cpp
 )
 if(EXISTS "${ANDROIDX_MEDIA_DIR}")
   list(APPEND NATIVE_SOURCES
@@ -219,6 +239,12 @@ else()
 endif()
 
 add_library(${NATIVE_LIB} SHARED ${NATIVE_SOURCES})
+# Types of libprisma have virtual functions in headers, so their users need RTTI too
+set_source_files_properties(syntax.cpp PROPERTIES
+  COMPILE_DEFINITIONS "PRISMA_GRAMMARS=\"${PRISMA_GRAMMARS}\""
+  COMPILE_OPTIONS "-frtti"
+  OBJECT_DEPENDS "${PRISMA_GRAMMARS}"
+)
 target_include_directories(${NATIVE_LIB} PRIVATE
   "${THIRDPARTY_DIR}/telegram_intro"
   "${ANDROIDX_MEDIA_DIR}"
@@ -262,8 +288,9 @@ target_link_libraries(${NATIVE_LIB}
   ogg
   opusfile
   opus
-  rlottie
+  tlottie
   lz4
+  prisma
 )
 if (${USE_WEBP})
   target_link_libraries(${NATIVE_LIB} webpdecoder_static)
@@ -277,11 +304,18 @@ endforeach()
 target_link_libraries(${NATIVE_LIB}
   jnigraphics
   log
+  z
   GLESv2
   EGL
   android
   cpufeatures
 )
+
+# Limits of sizes of decoders of animations, see gif.cpp
+target_link_options(${NATIVE_LIB} PRIVATE "-Wl,--wrap=vp9_alloc_context_buffers"
+  "-Wl,--wrap=av_image_check_size" "-Wl,--wrap=avcodec_default_get_buffer2"
+  "-Wl,--wrap=avcodec_open2" "-Wl,--wrap=avcodec_send_packet" "-Wl,--wrap=avcodec_receive_frame"
+  "-Wl,--wrap=avcodec_flush_buffers")
 
 target_link_options(${NATIVE_LIB} PRIVATE
   "$<$<CONFIG:Release,RelWithDebInfo,MinSizeRel>:-Wl,--gc-sections,--icf=safe>"

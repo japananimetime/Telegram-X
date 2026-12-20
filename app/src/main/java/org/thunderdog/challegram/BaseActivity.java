@@ -106,6 +106,7 @@ import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.player.RecordAudioVideoController;
 import org.thunderdog.challegram.player.RoundVideoController;
 import org.thunderdog.challegram.player.TGPlayerController;
+import org.thunderdog.challegram.service.TGCallService;
 import org.thunderdog.challegram.telegram.TGLegacyManager;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibManager;
@@ -166,6 +167,7 @@ import me.vkryl.core.reference.ReferenceList;
 import me.vkryl.core.reference.ReferenceUtils;
 import nl.dionsegijn.konfetti.xml.KonfettiView;
 import tgx.app.RecaptchaProviderRegistry;
+import tgx.webproxy.WebProxyCarriers;
 
 @SuppressWarnings("deprecation")
 public abstract class BaseActivity extends FragmentActivity implements View.OnTouchListener, FactorAnimator.Target, Keyboard.OnStateChangeListener, ThemeChangeListener, SensorEventListener, TGPlayerController.TrackChangeListener, TGLegacyManager.EmojiLoadListener, Lang.Listener, Handler.Callback {
@@ -235,6 +237,8 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
           return new ClickBait(0, true);
         case Tdlib.ResolvableProblem.NOTIFICATIONS:
           return new ClickBait(R.drawable.baseline_notification_important_14, true);
+        case Tdlib.ResolvableProblem.CALLS:
+          return new ClickBait(R.drawable.baseline_call_alert_14, true);
         case Tdlib.ResolvableProblem.CHECK_PASSWORD:
           return new ClickBait(R.drawable.baseline_gpp_maybe_14, true);
         case Tdlib.ResolvableProblem.CHECK_PHONE_NUMBER:
@@ -243,6 +247,8 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
           return new ClickBait(R.drawable.baseline_cake_variant_14, false);
         case Tdlib.ResolvableProblem.SET_LOGIN_EMAIL:
           return new ClickBait(R.drawable.baseline_alternate_email_14, false);
+        case Tdlib.ResolvableProblem.ADD_LOGIN_PASSKEY:
+          return new ClickBait(R.drawable.baseline_vpn_key_14, false);
       }
     }
     return null;
@@ -389,6 +395,9 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
   }
 
   private void runEmulatorChecksImpl (boolean force, @Nullable RunnableData<Settings.EmulatorDetectionResult> after) {
+    if (tdlib == null) {
+      return;
+    }
     if (ranEmulatorChecks) {
       addEmulatorChecksCallback(after);
       return;
@@ -471,6 +480,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     UI.setContext(this);
 
     AppState.initApplication();
+    WebProxyCarriers.deleteLeftProfilesAfterStart();
     AppState.ensureReady();
 
     RecaptchaProviderRegistry.setApplication(this.getApplication());
@@ -703,6 +713,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
       Log.e("Cannot show dialog", t);
       return null;
     }
+    dialog.setOnKeyListener((d, keyCode, event) -> silenceRingingByVolumeKey(event));
     View view = dialog.findViewById(android.R.id.message);
     if (view != null) {
       if (dialogMessages == null) {
@@ -810,11 +821,41 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
   }
 
   private boolean backKeyDownReceived;
+  private int silencingVolumeKey = KeyEvent.KEYCODE_UNKNOWN;
+
+  public boolean silenceRingingByVolumeKey (KeyEvent event) {
+    int keyCode = event.getKeyCode();
+    if (keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && keyCode != KeyEvent.KEYCODE_VOLUME_UP &&
+      keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) {
+      return false;
+    }
+    if (event.getAction() == KeyEvent.ACTION_UP) {
+      boolean isSilencing = silencingVolumeKey == keyCode;
+      if (isSilencing) {
+        silencingVolumeKey = KeyEvent.KEYCODE_UNKNOWN;
+      }
+      return isSilencing;
+    }
+    if (event.getAction() != KeyEvent.ACTION_DOWN) {
+      return false;
+    }
+    if (silencingVolumeKey == keyCode && event.getRepeatCount() > 0) {
+      return true;
+    }
+    TGCallService service = TGCallService.currentInstance();
+    boolean isSilenced = service != null && service.silenceAppRinging();
+    // A window that took the key down may be gone before its key up
+    silencingVolumeKey = isSilenced ? keyCode : KeyEvent.KEYCODE_UNKNOWN;
+    return isSilenced;
+  }
 
   @Override
   public final boolean onKeyDown (int keyCode, KeyEvent event) {
     if (event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getAction() == KeyEvent.ACTION_DOWN) {
       backKeyDownReceived = true;
+    }
+    if (silenceRingingByVolumeKey(event)) {
+      return true;
     }
     boolean handled = false;
     for (KeyEventListener listener : keyEventListeners) {
@@ -833,6 +874,9 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
         return true;
       }
       backKeyDownReceived = false;
+    }
+    if (silenceRingingByVolumeKey(event)) {
+      return true;
     }
     boolean handled = false;
     for (KeyEventListener listener : keyEventListeners) {
@@ -1150,6 +1194,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
       }
     }
     setOnline(true);
+    TdlibManager.instance().checkLocalNetworkAccess();
     try {
       super.onResume();
     } catch (Throwable t) {
@@ -1186,11 +1231,44 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     if (tdlib != null) {
       tdlib.setOnline(isOnline);
     }
+    if (screenTdlib != null && screenTdlib != tdlib) {
+      screenTdlib.setOnline(isOnline);
+    }
+  }
+
+  // Offline, TDLib waits up to 5 minutes between its attempts to connect
+  private @Nullable Tdlib screenTdlib;
+
+  public final @Nullable Tdlib screenTdlib () {
+    return screenTdlib;
+  }
+
+  public final void setScreenTdlib (@Nullable Tdlib screenTdlib) {
+    if (this.screenTdlib == screenTdlib) {
+      return;
+    }
+    if (this.screenTdlib != null && this.screenTdlib != tdlib) {
+      this.screenTdlib.setOnline(false);
+    }
+    this.screenTdlib = screenTdlib;
+    if (screenTdlib != null && activityState == UI.State.RESUMED) {
+      screenTdlib.setOnline(true);
+    }
+    if (statusBar != null) {
+      statusBar.setScreenTdlib(screenTdlib);
+    }
+  }
+
+  protected boolean needPasscode () {
+    return true;
   }
 
   public final void checkPasscode (boolean byUserLock) {
     if (byUserLock) {
       // TODO FIXME
+      return;
+    }
+    if (!needPasscode()) {
       return;
     }
     if (Passcode.instance().isLocked()) {
@@ -1200,7 +1278,18 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
         Log.e("TODO", t);
       }
     } else {
+      hidePasscode();
       Passcode.instance().trackUserActivity(false);
+    }
+  }
+
+  @Override
+  protected void onStop () {
+    super.onStop();
+    // The dialog of the request only pauses the activity, so it's left once stopped, e.g. by Home
+    if (isRequestingMicForCall) {
+      isRequestingMicForCall = false;
+      TGCallService.checkIncomingNotification();
     }
   }
 
@@ -1352,6 +1441,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     setGestureNavigationEnabled(Screen.isGesturalNavigationEnabled(getResources()));
     currentOrientation = newConfig.orientation;
     Lang.checkLanguageCode();
+    TdlibManager.instance().dateManager().checkDateAndTimeFormat();
     setSystemNightMode(newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK);
     if (needRecreate) {
       recreate();
@@ -1521,6 +1611,16 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     if (statusBar != null) {
       statusBar.updateVisible();
     }
+  }
+
+  private boolean isCodeLanguagesWaiting;
+
+  public boolean isCodeLanguagesWaiting () {
+    return isCodeLanguagesWaiting;
+  }
+
+  public void setCodeLanguagesWaiting (boolean isWaiting) {
+    this.isCodeLanguagesWaiting = isWaiting;
   }
 
   @Override
@@ -1738,6 +1838,7 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
       for (int i = size - 1; i >= 0; i--) {
         passcodeListeners.get(i).onPasscodeShowing(this, isShowing);
       }
+      TGCallService.checkIncomingNotification();
     }
   }
 
@@ -2513,6 +2614,9 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     windows.add(window);
     checkDisallowScreenshots();
     window.showBoundWindow(rootView);
+    if (isPasscodeShowing) {
+      window.hideTemporarily();
+    }
     notifyBackPressAvailabilityChanged();
   }
 
@@ -2695,10 +2799,16 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
   }*/
 
   private ActivityPermissionResult requestMicPermissionCallback;
+  private boolean isRequestingMicForCall;
+
+  public boolean isRequestingMicForCall () {
+    return isRequestingMicForCall;
+  }
 
   public void requestMicPermissionForCall (@Nullable ActivityPermissionResult after) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
       this.requestMicPermissionCallback = after;
+      this.isRequestingMicForCall = true;
       requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, REQUEST_USE_MIC_CALL);
     }
   }
@@ -2788,6 +2898,9 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
   @Override
   public void onRequestPermissionsResult (int requestCode, @NonNull String[] permissions, @NonNull  int[] grantResults) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+    if (requestCode == REQUEST_USE_MIC_CALL) {
+      isRequestingMicForCall = false;
+    }
     if (grantResults.length == 0) {
       return;
     }
@@ -2893,7 +3006,6 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
     }
     for (PopupLayout popupLayout : windows) {
       boolean shouldDisallowScreenshots = popupLayout.shouldDisallowScreenshots();
-      popupLayout.checkWindowFlags();
       if (shouldDisallowScreenshots) {
         disallowScreenshots = true;
       }
@@ -2903,16 +3015,27 @@ public abstract class BaseActivity extends FragmentActivity implements View.OnTo
       if (popupLayout == null)
         continue;
       boolean shouldDisallowScreenshots = popupLayout.shouldDisallowScreenshots();
-      popupLayout.checkWindowFlags();
       if (shouldDisallowScreenshots) {
         disallowScreenshots = true;
       }
     }
     setDisallowScreenshots(disallowScreenshots);
+    for (PopupLayout popupLayout : windows) {
+      popupLayout.checkWindowFlags();
+    }
+    for (int i = 0; i < forgottenWindows.size(); i++) {
+      PopupLayout popupLayout = forgottenWindows.valueAt(i);
+      if (popupLayout != null) {
+        popupLayout.checkWindowFlags();
+      }
+    }
   }
 
   private void setDisallowScreenshots (boolean disallow) {
-    setWindowFlags(disallow ? WindowManager.LayoutParams.FLAG_SECURE : 0, WindowManager.LayoutParams.FLAG_SECURE);
+    int flag = WindowManager.LayoutParams.FLAG_SECURE;
+    if (BitwiseUtils.hasFlag(getWindow().getAttributes().flags, flag) != disallow) {
+      setWindowFlags(disallow ? flag : 0, flag);
+    }
   }
 
   public interface ActivityListener {

@@ -29,12 +29,20 @@ public class TgCallsController extends VoIPInstance {
   private final String version;
   private long nativePtr;
   private long videoCapturePtr;
-  public TgCallsController (@NonNull Tdlib tdlib, @NonNull TdApi.Call call, @NonNull CallConfiguration configuration, @NonNull CallOptions options, @NonNull ConnectionStateListener stateListener, String version) {
+  public TgCallsController (
+    @NonNull Tdlib tdlib,
+    @NonNull TdApi.Call call,
+    @NonNull CallConfiguration configuration,
+    @NonNull CallOptions options,
+    @NonNull ConnectionStateListener stateListener,
+    String version,
+    @Nullable byte[] opusDnnWeights
+  ) {
     super(tdlib, call, configuration, options, stateListener);
     if (configuration.state.encryptionKey.length != 256)
       throw new IllegalArgumentException(Integer.toString(configuration.state.encryptionKey.length));
     this.version = version;
-    this.nativePtr = newInstance(version, configuration, options);
+    this.nativePtr = newInstance(version, configuration, options, opusDnnWeights);
   }
 
   private long nativePtr () {
@@ -47,7 +55,8 @@ public class TgCallsController extends VoIPInstance {
   private native long newInstance (
     @NonNull String version,
     @NonNull CallConfiguration configuration,
-    @NonNull CallOptions options
+    @NonNull CallOptions options,
+    @Nullable byte[] opusDnnWeights
   );
 
   private native long preferredConnectionId (long ptr);
@@ -90,42 +99,42 @@ public class TgCallsController extends VoIPInstance {
   }
 
   @Override
-  protected void handleAudioOutputGainControlEnabled (boolean isEnabled) {
+  protected synchronized void handleAudioOutputGainControlEnabled (boolean isEnabled) {
     updateAudioOutputGainControlEnabled(nativePtr(), isEnabled);
   }
 
   @Override
-  protected void handleEchoCancellationStrengthChange (int strength) {
+  protected synchronized void handleEchoCancellationStrengthChange (int strength) {
     updateEchoCancellationStrength(nativePtr(), strength);
   }
 
   @Override
-  protected void handleMicDisabled (boolean isDisabled) {
+  protected synchronized void handleMicDisabled (boolean isDisabled) {
     updateMicrophoneDisabled(nativePtr(), isDisabled);
   }
 
   @Override
-  protected void handleNetworkTypeChange (@CallNetworkType int type) {
+  protected synchronized void handleNetworkTypeChange (@CallNetworkType int type) {
     updateNetworkType(nativePtr(), type);
   }
 
   @Override
-  public long getConnectionId () {
-    return preferredConnectionId(nativePtr());
+  public synchronized long getConnectionId () {
+    return nativePtr != 0 ? preferredConnectionId(nativePtr) : 0;
   }
 
   @Nullable
-  public String getLastError () {
+  public synchronized String getLastError () {
     return lastError(nativePtr());
   }
 
   @Override
-  public CharSequence collectDebugLog () {
+  public synchronized CharSequence collectDebugLog () {
     return debugLog(nativePtr());
   }
 
   @Override
-  public void getNetworkStats (NetworkStats out) {
+  public synchronized void getNetworkStats (NetworkStats out) {
     fetchNetworkStats(nativePtr(), out);
   }
 
@@ -272,7 +281,7 @@ public class TgCallsController extends VoIPInstance {
   }
 
   @Override
-  public void performDestroy () {
+  public synchronized void performDestroy () {
     // Clear any stale screen-capture permission token + teardown callback so a later call
     // can't pick up this call's projection grant or fire a teardown against a dead instance.
     org.telegram.messenger.voip.VideoCameraCapturer.setScreencastStateCallback(null);
@@ -311,7 +320,9 @@ public class TgCallsController extends VoIPInstance {
   // Called from TDLib
 
   @Override
-  public void handleIncomingSignalingData (byte[] buffer) {
-    processIncomingSignalingData(nativePtr(), buffer);
+  public synchronized void handleIncomingSignalingData (byte[] buffer) {
+    if (nativePtr != 0) {
+      processIncomingSignalingData(nativePtr, buffer);
+    }
   }
 }

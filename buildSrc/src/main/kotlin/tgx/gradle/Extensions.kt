@@ -12,6 +12,7 @@
  */
 package tgx.gradle
 
+import Abi
 import Sdk
 import SdkVariant
 import com.android.build.api.dsl.BaseFlavor
@@ -105,18 +106,34 @@ fun DependencyHandlerScope.sinceNougatImplementation(
 
 fun findExtraFolders(variant: SdkVariant): Set<String> =
   mutableSetOf<String>().apply {
-    val isLatest = (variant.maxSdk ?: Int.MAX_VALUE) >= 26
-    if (variant.minSdk >= 21 || isLatest) {
+    if (variant.minSdk >= 21) {
       this += "sinceLollipop"
     }
     if (variant.minSdk < 23) {
       this += "preMarshmallow"
     }
-    if (variant.minSdk >= 23 || isLatest) {
+    if (variant.minSdk >= 23) {
       this += "sinceMarshmallow"
     }
-    if (variant.minSdk >= 26 || isLatest) {
+    if (variant.minSdk in 23 until 29) {
+      this += "sinceMarshmallowPreQ"
+    }
+    if (variant.minSdk >= 29) {
+      this += "sinceQ"
+    }
+    // androidx.webkit 1.16.0+ starts WebView off the main thread
+    if (variant.minSdk >= 24) {
+      this += "sinceNougat"
+    } else {
+      this += "preNougat"
+    }
+    if (variant.minSdk >= 26 || variant.supportsSdk(26)) {
       this += "sinceOreo"
+    }
+    if (variant.supportsSdk(28)) {
+      this += "sincePie"
+    } else {
+      this += "prePie"
     }
     this += "only${variant.flavor.uppercaseFirstChar()}"
   }.toSet()
@@ -132,7 +149,7 @@ fun <T> selectApiFlavor(
     "legacy" -> legacy
     "lollipop" -> lollipop
     "marshmallow" -> marshmallow
-    "tens",
+    "nop",
     "qrs",
     "latest" -> latest
     else -> error(variant.flavor)
@@ -214,20 +231,17 @@ fun DependencyHandlerScope.flavorImplementation(
   }
 }
 
-fun isVariantEnabled(sdkVariant: SdkVariant, isDebug: Boolean): Boolean =
-  true
-
 fun ApplicationAndroidComponentsExtension.disableRudimentaryVariants(
   filter: (SdkVariant) -> Boolean = { _ -> true }
 ) =
   beforeVariants { variantBuilder ->
     val sdkFlavor = variantBuilder.productFlavors.first { it.first == "SDK" }.second
     val sdkVariant = Sdk.VARIANTS.values.first { it.flavor == sdkFlavor }
-    val isDebug = variantBuilder.buildType == "debug"
-    if (sdkVariant.maxSdk != null && !isDebug) {
+    // Only published builds are limited: debug and baseline profile builds must install on any device
+    if (sdkVariant.maxSdk != null && variantBuilder.buildType == "release") {
       variantBuilder.maxSdk = sdkVariant.maxSdk
     }
-    variantBuilder.enable = isVariantEnabled(sdkVariant, isDebug) && filter(sdkVariant)
+    variantBuilder.enable = filter(sdkVariant)
   }
 
 fun TestAndroidComponentsExtension.disableRudimentaryVariants(
@@ -236,11 +250,11 @@ fun TestAndroidComponentsExtension.disableRudimentaryVariants(
   beforeVariants { variantBuilder ->
     val sdkFlavor = variantBuilder.productFlavors.first { it.first == "SDK" }.second
     val sdkVariant = Sdk.VARIANTS.values.first { it.flavor == sdkFlavor }
-    val isDebug = variantBuilder.buildType == "debug"
-    if (sdkVariant.maxSdk != null && !isDebug) {
+    // Only published builds are limited: debug and baseline profile builds must install on any device
+    if (sdkVariant.maxSdk != null && variantBuilder.buildType == "release") {
       variantBuilder.maxSdk = sdkVariant.maxSdk
     }
-    variantBuilder.enable = isVariantEnabled(sdkVariant, isDebug) && filter(sdkVariant)
+    variantBuilder.enable = filter(sdkVariant)
   }
 
 fun findHostAbi(): String =
@@ -278,6 +292,38 @@ fun ApplicationVariant.findAbiFilters(ifEmpty: List<String>): List<String> =
     output.findAbiFilters(ifEmpty)
   }.distinct()
 
+fun Project.needEnableSplitAbi(abiFilters: Provider<List<String>>): Provider<Boolean> =
+  providers.gradleProperty("abi")
+    .map { it.isEmpty() }
+    .orElse(true)
+    .zip(abiFilters) { enableSplitAbi, abiFilters ->
+      enableSplitAbi && abiFilters.size > 1
+    }
+
+fun Project.findAbiFilters(useLegacyNdk: Provider<Boolean>): Provider<List<String>> =
+  providers.gradleProperty("abi")
+    .map(Abi::toFilters)
+    .orElse(Abi.FILTERS)
+    .zip(useLegacyNdk) { abiFilters, useLegacyNdk ->
+      abiFilters.filter { abi ->
+        abi == "armeabi-v7a" || abi == "x86" || !useLegacyNdk
+      }.ifEmpty {
+        fatal("Legacy NDK supports only 32-bit ABIs, select arm32 or x86 with -Pabi")
+      }
+    }
+    .zip(providers.gradleProperty("android.injected.build.abi").orElse("")) { abiFilters, injectedAbiList ->
+      val injectedAbi = injectedAbiList
+        .split(",")
+        .filter {
+          it in Abi.FILTERS
+        }
+      injectedAbi.firstOrNull {
+        it in abiFilters
+      }?.let {
+        listOf(it)
+      } ?: abiFilters
+    }
+
 fun String.ndkVersionMajor(): Int =
   VersionNumber.parse(this).major
 
@@ -295,6 +341,3 @@ fun Project.gradleFlag(name: String, defaultValue: Boolean = false): Provider<Bo
   providers.gradleProperty(name).map {
     it.toBoolean()
   }.orElse(defaultValue)
-
-fun Project.gradleOption(name: String, defaultValue: String = ""): Provider<String> =
-  providers.gradleProperty(name).orElse(defaultValue)

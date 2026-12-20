@@ -42,22 +42,15 @@ import android.media.MediaScannerConnection;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
 import android.net.Uri;
-import android.opengl.EGL14;
-import android.opengl.EGLConfig;
-import android.opengl.EGLContext;
-import android.opengl.EGLDisplay;
-import android.opengl.EGLSurface;
 import android.opengl.GLES10;
 import android.opengl.GLES20;
 import android.opengl.GLUtils;
 import android.os.Build;
 import android.os.Environment;
-import android.os.LocaleList;
 import android.os.Parcelable;
 import android.os.PowerManager;
 import android.os.StatFs;
 import android.os.SystemClock;
-import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
 import android.text.BoringLayout;
@@ -80,6 +73,7 @@ import android.widget.Toast;
 import androidx.annotation.CheckResult;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 import androidx.core.os.EnvironmentCompat;
 import androidx.exifinterface.media.ExifInterface;
 import androidx.media3.common.C;
@@ -104,6 +98,7 @@ import androidx.media3.exoplayer.hls.DefaultHlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsExtractorFactory;
 import androidx.media3.exoplayer.hls.HlsMediaChunkExtractor;
 import androidx.media3.exoplayer.hls.HlsMediaSource;
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
@@ -133,6 +128,7 @@ import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibDataSource;
 import org.thunderdog.challegram.telegram.TdlibDelegate;
 import org.thunderdog.challegram.telegram.TdlibFilesManager;
+import org.thunderdog.challegram.telegram.TdlibManager;
 import org.thunderdog.challegram.telegram.TdlibNotificationChannelGroup;
 import org.thunderdog.challegram.telegram.TdlibNotificationManager;
 import org.thunderdog.challegram.tool.Fonts;
@@ -150,6 +146,7 @@ import org.thunderdog.challegram.widget.NoScrollTextView;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
@@ -159,6 +156,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.RandomAccessFile;
 import java.lang.ref.SoftReference;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.security.MessageDigest;
 import java.text.SimpleDateFormat;
@@ -200,6 +198,8 @@ import okio.BufferedSource;
 import okio.Okio;
 import okio.Sink;
 import okio.Source;
+import tgx.player.PlayerRenderersFactory;
+import tgx.player.VideoDecoders;
 import tgx.td.Td;
 import tgx.td.data.HlsPath;
 import tgx.td.data.HlsVideo;
@@ -219,8 +219,14 @@ public class U {
     return 0;
   }
 
+  private static final long MAX_GZIP_CONTENT_SIZE = 16 * 1024 * 1024;
+
   public static String gzipFileToString (String path) {
     try (BufferedSource buffer = Okio.buffer(Okio.source(new GZIPInputStream(new FileInputStream(path))))) {
+      if (buffer.request(MAX_GZIP_CONTENT_SIZE + 1)) {
+        Log.w(Log.TAG_GIF_LOADER, "Unpacked gzip is too large, path: %s", path);
+        return null;
+      }
       return buffer.readString(StringUtils.UTF_8);
     } catch (Throwable t) {
       Log.w(Log.TAG_GIF_LOADER, "Cannot decode gzip, path: %s", t, path);
@@ -271,6 +277,12 @@ public class U {
   }
 
   public static String getRingtoneName (@NonNull Uri ringtoneUri, @Nullable String fallbackName) {
+    if (ringtoneUri.equals(TdlibNotificationManager.getTelegramCallRingtone())) {
+      return Lang.getString(R.string.RingtoneTelegramCall);
+    }
+    if (ringtoneUri.equals(android.provider.Settings.System.DEFAULT_RINGTONE_URI)) {
+      return Lang.getString(R.string.RingtoneSystemDefault);
+    }
     String[] projection = {MediaStore.MediaColumns.TITLE};
     try {
       try (Cursor cur = UI.getContext().getContentResolver().query(ringtoneUri, projection, null, null, null)) {
@@ -504,7 +516,8 @@ public class U {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       switch (notificationId) {
         case TdlibNotificationManager.ID_FOREGROUND_ONGOING_CALL_NOTIFICATION:
-        case TdlibNotificationManager.ID_FOREGROUND_INCOMING_CALL_NOTIFICATION: {
+        case TdlibNotificationManager.ID_FOREGROUND_INCOMING_CALL_NOTIFICATION:
+        case TdlibNotificationManager.ID_FOREGROUND_CALL_START: {
           int knownType = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL;
           if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
@@ -517,7 +530,18 @@ public class U {
           if (includeMediaProjection) {
             knownType |= android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
           }
-          service.startForeground(notificationId, notification, knownType);
+          int microphone = android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+          try {
+            service.startForeground(notificationId, notification, knownType);
+          } catch (SecurityException e) {
+            if ((knownType & microphone) == 0) {
+              throw e;
+            }
+            // Android 14+ refuses the microphone to an app that isn't visible, e.g. a call
+            // answered from a watch
+            Log.e("Unable to use the microphone in a foreground service", e);
+            service.startForeground(notificationId, notification, knownType & ~microphone);
+          }
           return;
         }
         case TdlibNotificationManager.ID_FOREGROUND_MUSIC:
@@ -719,13 +743,41 @@ public class U {
   }
 
   public static ExoPlayer newExoPlayer (Context context, boolean preferExtensions) {
-    // new AdaptiveVideoTrackSelection.Factory(new DefaultBandwidthMeter())
+    return newExoPlayer(context, preferExtensions, MediaCodecSelector.DEFAULT);
+  }
+
+  public static ExoPlayer newExoPlayer (
+    Context context,
+    boolean preferExtensions,
+    MediaCodecSelector decoderSelector
+  ) {
+    final int extensionMode = getExtensionMode(preferExtensions);
+    return newExoPlayer(context, extensionMode, extensionMode, decoderSelector);
+  }
+
+  public static int getExtensionMode (boolean preferExtensions) {
     // DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
     // DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
-    final int extensionMode = preferExtensions || org.thunderdog.challegram.unsorted.Settings.instance().getNewSetting(org.thunderdog.challegram.unsorted.Settings.SETTING_FLAG_FORCE_EXO_PLAYER_EXTENSIONS) ?
+    boolean forceExtensions = org.thunderdog.challegram.unsorted.Settings.instance().getNewSetting(
+      org.thunderdog.challegram.unsorted.Settings.SETTING_FLAG_FORCE_EXO_PLAYER_EXTENSIONS
+    );
+    return preferExtensions || forceExtensions ?
       DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER :
       DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON;
-    final RenderersFactory renderersFactory = new DefaultRenderersFactory(context).setExtensionRendererMode(extensionMode);
+  }
+
+  public static ExoPlayer newExoPlayer (
+    Context context,
+    int audioExtensionMode,
+    int videoExtensionMode,
+    MediaCodecSelector decoderSelector
+  ) {
+    // new AdaptiveVideoTrackSelection.Factory(new DefaultBandwidthMeter())
+    final RenderersFactory renderersFactory =
+      new PlayerRenderersFactory(context, videoExtensionMode)
+      .setExtensionRendererMode(audioExtensionMode)
+      .setEnableDecoderFallback(true)
+      .setMediaCodecSelector(decoderSelector);
     final MediaSource.Factory mediaSourceFactory = new DefaultMediaSourceFactory(context, new DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true));
     final AnalyticsCollector analyticsCollector;
     if (Log.getLogLevel() > Log.LEVEL_ASSERT) {
@@ -810,6 +862,7 @@ public class U {
       public DataSource redirectDataSource (Uri uri) {
         if (uri.equals(manifestUri)) {
           String playlistData = hlsVideo.multivariantPlaylistData(
+            VideoDecoders.getVideoDecoderSupport(),
             BuildConfig.DEBUG
           );
           return new ByteArrayDataSource(playlistData.getBytes());
@@ -937,17 +990,53 @@ public class U {
     return getNotificationChannel("maybe", R.string.NotificationChannelMaybe);
   }
 
+  public static final String CHANNEL_ID_ONGOING_CALLS = "ongoing_calls";
+
+  public static String getOngoingCallsNotificationChannel () {
+    return getNotificationChannel(
+      CHANNEL_ID_ONGOING_CALLS,
+      R.string.NotificationChannelOngoingCalls
+    );
+  }
+
+  public static final String CHANNEL_ID_INCOMING_CALLS_IN_APP = "incoming_calls_in_app";
+
+  public static String getIncomingCallsInAppNotificationChannel () {
+    String id = CHANNEL_ID_INCOMING_CALLS_IN_APP;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      android.app.NotificationChannel channel = new android.app.NotificationChannel(
+        id,
+        Lang.getString(R.string.NotificationChannelIncomingCallScreen),
+        NotificationManager.IMPORTANCE_HIGH
+      );
+      channel.setSound(null, null);
+      channel.enableVibration(false);
+      createNotificationChannel(channel);
+    }
+    return id;
+  }
+
   public static String getNotificationChannel (String id, int stringRes) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       android.app.NotificationChannel channel = new android.app.NotificationChannel(id, Lang.getString(stringRes), NotificationManager.IMPORTANCE_LOW);
-      NotificationManager manager = (NotificationManager) AppContext.get().getSystemService(Context.NOTIFICATION_SERVICE);
-      try {
-        manager.createNotificationChannel(channel);
-      } catch (Throwable t) {
-        Log.v("Unable to create notification channel for id: %s", new TdlibNotificationChannelGroup.ChannelCreationFailureException(t), id);
-      }
+      createNotificationChannel(channel);
     }
     return id;
+  }
+
+  @RequiresApi(Build.VERSION_CODES.O)
+  private static void createNotificationChannel (android.app.NotificationChannel channel) {
+    NotificationManager manager =
+      (NotificationManager) AppContext.get().getSystemService(Context.NOTIFICATION_SERVICE);
+    try {
+      manager.createNotificationChannel(channel);
+    } catch (Throwable t) {
+      Log.v(
+        "Unable to create notification channel for id: %s",
+        new TdlibNotificationChannelGroup.ChannelCreationFailureException(t),
+        channel.getId()
+      );
+    }
   }
 
   private static Integer maxTextureSize;
@@ -971,49 +1060,54 @@ public class U {
       return maxTextureSize[0];
     }
 
-    EGLDisplay dpy = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY);
+    android.opengl.EGLDisplay dpy = android.opengl.EGL14.eglGetDisplay(
+      android.opengl.EGL14.EGL_DEFAULT_DISPLAY
+    );
     int[] vers = new int[2];
-    EGL14.eglInitialize(dpy, vers, 0, vers, 1);
+    android.opengl.EGL14.eglInitialize(dpy, vers, 0, vers, 1);
 
 
     int[] configAttr = {
-      EGL14.EGL_COLOR_BUFFER_TYPE, EGL14.EGL_RGB_BUFFER,
-      EGL14.EGL_LEVEL, 0,
-      EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-      EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT,
-      EGL14.EGL_NONE
+      android.opengl.EGL14.EGL_COLOR_BUFFER_TYPE, android.opengl.EGL14.EGL_RGB_BUFFER,
+      android.opengl.EGL14.EGL_LEVEL, 0,
+      android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT,
+      android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT,
+      android.opengl.EGL14.EGL_NONE
     };
-    EGLConfig[] configs = new EGLConfig[1];
+    android.opengl.EGLConfig[] configs = new android.opengl.EGLConfig[1];
     int[] numConfig = new int[1];
-    EGL14.eglChooseConfig(dpy, configAttr, 0,
+    android.opengl.EGL14.eglChooseConfig(dpy, configAttr, 0,
       configs, 0, 1, numConfig, 0);
     if (numConfig[0] == 0) {
       // TROUBLE! No config found.
       return 0;
     }
-    EGLConfig config = configs[0];
+    android.opengl.EGLConfig config = configs[0];
 
     int[] surfAttr = {
-      EGL14.EGL_WIDTH, 64,
-      EGL14.EGL_HEIGHT, 64,
-      EGL14.EGL_NONE
+      android.opengl.EGL14.EGL_WIDTH, 64,
+      android.opengl.EGL14.EGL_HEIGHT, 64,
+      android.opengl.EGL14.EGL_NONE
     };
-    EGLSurface surf = EGL14.eglCreatePbufferSurface(dpy, config, surfAttr, 0);
+    android.opengl.EGLSurface surf = android.opengl.EGL14.eglCreatePbufferSurface(dpy, config, surfAttr, 0);
 
     int[] ctxAttrib = {
-      EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
-      EGL14.EGL_NONE
+      android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2,
+      android.opengl.EGL14.EGL_NONE
     };
-    EGLContext ctx = EGL14.eglCreateContext(dpy, config, EGL14.EGL_NO_CONTEXT, ctxAttrib, 0);
+    android.opengl.EGLContext ctx = android.opengl.EGL14.eglCreateContext(dpy, config, android.opengl.EGL14.EGL_NO_CONTEXT, ctxAttrib, 0);
 
-    EGL14.eglMakeCurrent(dpy, surf, surf, ctx);
+    android.opengl.EGL14.eglMakeCurrent(dpy, surf, surf, ctx);
     GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE, maxTextureSize, 0);
 
-    EGL14.eglMakeCurrent(dpy, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE,
-      EGL14.EGL_NO_CONTEXT);
-    EGL14.eglDestroySurface(dpy, surf);
-    EGL14.eglDestroyContext(dpy, ctx);
-    EGL14.eglTerminate(dpy);
+    android.opengl.EGL14.eglMakeCurrent(dpy,
+      android.opengl.EGL14.EGL_NO_SURFACE,
+      android.opengl.EGL14.EGL_NO_SURFACE,
+      android.opengl.EGL14.EGL_NO_CONTEXT
+    );
+    android.opengl.EGL14.eglDestroySurface(dpy, surf);
+    android.opengl.EGL14.eglDestroyContext(dpy, ctx);
+    android.opengl.EGL14.eglTerminate(dpy);
 
     return maxTextureSize[0];
   }
@@ -1221,20 +1315,20 @@ public class U {
   public static String tryResolveFilePath (final Uri uri) {
     String result = null;
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT && DocumentsContract.isDocumentUri(UI.getContext(), uri)) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT && android.provider.DocumentsContract.isDocumentUri(UI.getContext(), uri)) {
         if (isExternalStorageDocument(uri)) {
-          final String docId = DocumentsContract.getDocumentId(uri);
+          final String docId = android.provider.DocumentsContract.getDocumentId(uri);
           final String[] split = docId.split(":", 2);
           final String type = split[0];
           if ("primary".equalsIgnoreCase(type)) {
             result = Environment.getExternalStorageDirectory() + "/" + split[1];
           }
         } else if (isDownloadsDocument(uri)) {
-          final String id = DocumentsContract.getDocumentId(uri);
+          final String id = android.provider.DocumentsContract.getDocumentId(uri);
           final Uri contentUri = ContentUris.withAppendedId(Uri.parse("content://downloads/public_downloads"), StringUtils.parseLong(id));
           result = getDataColumn(UI.getContext(), contentUri, null, null);
         } else if (isMediaDocument(uri)) {
-          final String docId = DocumentsContract.getDocumentId(uri);
+          final String docId = android.provider.DocumentsContract.getDocumentId(uri);
           final String[] split = docId.split(":", 2);
           final String type = split[0];
 
@@ -1306,13 +1400,33 @@ public class U {
     UI.showToast(R.string.NoAppToOpen, Toast.LENGTH_SHORT);
   }
 
+  private static Method hiddenDurationScale;
+  private static boolean noHiddenDurationScale;
+
   public static float getAnimationScale (Context context) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
       return ValueAnimator.getDurationScale();
     }
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O && !noHiddenDurationScale) {
+      // Unlike the setting, it's 0 while battery saver of Android 5.0–7.1 turns animators off
+      try {
+        if (hiddenDurationScale == null) {
+          hiddenDurationScale = ValueAnimator.class.getMethod("getDurationScale");
+        }
+        return (Float) hiddenDurationScale.invoke(null);
+      } catch (Throwable t) {
+        noHiddenDurationScale = true;
+      }
+    }
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1) {
       try {
         return Settings.Global.getFloat(context.getContentResolver(), Settings.Global.ANIMATOR_DURATION_SCALE, 1.0f);
+      } catch (Throwable ignored) { }
+    } else {
+      try {
+        @SuppressWarnings("deprecation")
+        String key = Settings.System.ANIMATOR_DURATION_SCALE;
+        return Settings.System.getFloat(context.getContentResolver(), key, 1.0f);
       } catch (Throwable ignored) { }
     }
     return 1.0f;
@@ -2248,7 +2362,15 @@ public class U {
     return measureText(in, p);
   }
 
-  public static float measureTextRun (@Nullable CharSequence in, int start, int end, @NonNull Paint p, boolean isRtl) {
+  public static float measureTextRun (
+    @Nullable CharSequence in,
+    int start,
+    int end,
+    int contextStart,
+    int contextEnd,
+    @NonNull Paint p,
+    boolean isRtl
+  ) {
     final int count = end - start;
 
     if (StringUtils.isEmpty(in) || count <= 0) {
@@ -2256,7 +2378,7 @@ public class U {
     }
 
     if (Config.USE_TEXT_ADVANCE && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-      return p.getRunAdvance(in, start, end, 0, in.length(), isRtl, end);
+      return p.getRunAdvance(in, start, end, contextStart, contextEnd, isRtl, end);
     }
 
     return measureText(in, start, end, p);
@@ -2376,10 +2498,25 @@ public class U {
     return rotation;
   }
 
+  @Nullable
+  public static String formatHardening (int hardening) {
+    if (hardening == N.HARDENING_NOT_BUILT) {
+      return null;
+    }
+    boolean hasPac = BitwiseUtils.hasFlag(hardening, N.HARDENING_PAC);
+    boolean hasBti = BitwiseUtils.hasFlag(hardening, N.HARDENING_BTI);
+    if (hasPac && hasBti) {
+      return "PAC, BTI";
+    }
+    return hasPac ? "PAC" : hasBti ? "BTI" : "none";
+  }
+
   public static String getUsefulMetadata (@Nullable Tdlib tdlib) {
     AppBuildInfo buildInfo = org.thunderdog.challegram.unsorted.Settings.instance().getCurrentBuildInformation();
     String locale = Lang.getConfigurationLocale().toString();
     String appLocale = Lang.locale().toString();
+    // Also the report of a crash that happened before libraries were loaded
+    String hardening = N.isLoaded() ? formatHardening(N.getHardwareHardening()) : null;
     String metadata = Lang.getAppBuildAndVersion(tdlib) + " (" + BuildConfig.COMMIT + ")\n" +
       (!buildInfo.getPullRequests().isEmpty() ? "PRs: " + buildInfo.pullRequestsList() + "\n" : "") +
       (!"none".equals(BuildConfig.TGX_EXTENSION) ? "Extension: " + BuildConfig.TGX_EXTENSION + "\n" : "") +
@@ -2391,6 +2528,7 @@ public class U {
       "WebRTC: TGX-Android/webrtc@" + BuildConfig.WEBRTC_COMMIT + "\n" +
       "Android: " + SdkVersion.getPrettyName() + " (" + Build.VERSION.SDK_INT + ")" + "\n" +
       "Device: " + Build.MANUFACTURER + " " + Build.BRAND + " " + Build.MODEL + " (" + Build.DISPLAY + ")\n" +
+      (hardening != null ? "Hardware-assisted hardening: " + hardening + "\n" : "") +
       "Screen: " + Screen.widestSide() + "x" + Screen.smallestSide() + " (density: " + Screen.density() + ", fps: " + Screen.refreshRate() + ")" + "\n" +
       "Build: `" + Build.FINGERPRINT + "`\n" +
       "Package: " + AppContext.get().getPackageName() + "\n" +
@@ -2408,6 +2546,26 @@ public class U {
       metadata += "\nAPK Fingerprint: `" + fingerprint + "`";
     }
     return metadata;
+  }
+
+  // Version name of the manifest of the installed APK, read once. A build of all ABIs makes an APK
+  // for each, with its ABI in the version name of its manifest, while all of them share one
+  // BuildConfig with the version name of one of them
+  private static volatile String versionName;
+
+  public static String getVersionName () {
+    String versionName = U.versionName;
+    if (versionName == null) {
+      try {
+        versionName = AppContext.get().getPackageManager()
+          .getPackageInfo(BuildConfig.APPLICATION_ID, 0).versionName;
+      } catch (Throwable ignored) { }
+      if (StringUtils.isEmpty(versionName)) {
+        return BuildConfig.VERSION_NAME;
+      }
+      U.versionName = versionName;
+    }
+    return versionName;
   }
 
   public static String getApkFingerprint (String algorithm) {
@@ -2460,11 +2618,27 @@ public class U {
       }
     }
     try {
-      return MimeTypeMap.getSingleton().getMimeTypeFromExtension(MimeTypeMap.getFileExtensionFromUrl(path));
+      return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension);
     } catch (Throwable t) {
       Log.w("Cannot resolver mimeType, path: %s", t, path);
     }
     return null;
+  }
+
+  public static @Nullable String resolveFileMimeType (String path, @Nullable String mimeType) {
+    String extension = getExtension(path);
+    String resolvedMimeType = resolveMimeType(path, extension);
+    if (!StringUtils.isEmpty(resolvedMimeType)) {
+      return resolvedMimeType;
+    }
+    if (mimeType != null && !"apk".equalsIgnoreCase(extension)) {
+      int end = mimeType.indexOf(';');
+      String baseType = (end != -1 ? mimeType.substring(0, end) : mimeType).trim();
+      if ("application/vnd.android.package-archive".equalsIgnoreCase(baseType)) {
+        return null;
+      }
+    }
+    return mimeType;
   }
 
   public static void replaceItems (final RecyclerView.Adapter<?> adapter, final int oldItemCount) {
@@ -2732,10 +2906,6 @@ public class U {
     }
   }
 
-  public static int readShort (InputStream is) throws IOException {
-    return is.read() | (is.read() << 8);
-  }
-
   public static InputStream openInputStream (String path) throws Throwable {
     InputStream is;
     if (path.startsWith("content://")) {
@@ -2749,126 +2919,69 @@ public class U {
     return is;
   }
 
-  private static void skipGIFBlock (InputStream in) throws IOException {
-    int blockSize = in.read();
-    long count;
-    int n = 0;
-    while (n < blockSize) {
-      count = in.skip(blockSize - n);
-      if (count == -1) {
-        break;
+  private static void skipGifBytes (InputStream in, long count) throws IOException {
+    while (count > 0) {
+      long skipped = in.skip(count);
+      if (skipped <= 0) {
+        if (in.read() == -1) {
+          throw new EOFException();
+        }
+        skipped = 1;
       }
-      n += count;
+      count -= skipped;
     }
-    if (n < blockSize)
-      throw new IllegalArgumentException();
   }
 
-  private static byte[] readGIFBlock (InputStream in, int sizeLimit) throws IOException {
-    int blockSize = in.read();
-    int n = 0;
-    if (sizeLimit != -1 && sizeLimit < blockSize)
-      throw new IllegalArgumentException("block size: " + blockSize + ", limit: " + sizeLimit);
-    byte[] block = new byte[blockSize];
-    if (blockSize > 0) {
-      int count;
-      while (n < blockSize) {
-        count = in.read(block, n, blockSize - n);
-        if (count == -1) {
-          break;
-        }
-        n += count;
-      }
-      if (n < blockSize) {
-        throw new IllegalArgumentException();
-      }
+  private static void skipGifSubBlocks (InputStream in) throws IOException {
+    int size;
+    while ((size = in.read()) > 0) {
+      skipGifBytes(in, size);
     }
-    return block;
+    if (size == -1) {
+      throw new EOFException();
+    }
+  }
+
+  private static int readGifByte (InputStream in) throws IOException {
+    int value = in.read();
+    if (value == -1) {
+      throw new EOFException();
+    }
+    return value;
   }
 
   public static boolean isAnimatedGIF (InputStream in) throws IOException {
-    /*if (true) {
-      GifDecoder decoder = new GifDecoder(in, true);
-      return decoder.getFrameCount() > 1;
-    }*/
-    // ID
-    StringBuilder b = new StringBuilder(6);
-    for (int i = 0; i < 6; i++) {
-      b.append((char) in.read());
+    // More than one image: keyboards' GIFs may lack NETSCAPE2.0 or have it after the first frame
+    if (readGifByte(in) != 'G' || readGifByte(in) != 'I' || readGifByte(in) != 'F') {
+      throw new IllegalArgumentException("Not a GIF");
     }
-    String id = b.toString();
-    if (!id.startsWith("GIF"))
-      throw new IllegalArgumentException("Unknown file id: " + id);
-
-    // Logical Screen Descriptor
-    int width = U.readShort(in);
-    int height = U.readShort(in);
-    int packed = in.read();
-    boolean gctFlag = (packed & 0x80) != 0; // 1 : global color table flag
-    // 2-4 : color resolution
-    // 5 : gct sort flag
-    int gctSize = 2 << (packed & 7); // 6-8 : gct size
-    int bgIndex = in.read(); // background color index
-    int pixelAspect = in.read(); // pixel aspect ratio
-
-    if (gctFlag) {
-      long nbytes = 3L * gctSize;
-      while(nbytes > 0) {
-        long skip = in.skip(nbytes);
-        if (skip <= 0)
-          break;
-        nbytes -= skip;
-      }
-      if (nbytes != 0)
-        throw new IllegalArgumentException();
+    skipGifBytes(in, 3 + 4); // version, then width and height
+    int screenFlags = readGifByte(in);
+    skipGifBytes(in, 2); // background color and aspect ratio
+    if (BitwiseUtils.hasFlag(screenFlags, 0x80)) {
+      skipGifBytes(in, 3L * (2 << (screenFlags & 7)));
     }
-
+    int imageCount = 0;
     while (true) {
-      int code = in.read();
-      switch (code) {
-        case 0x2c: // image separator
-          return false;
-        case 0x21:
-          code = in.read();
-          switch (code) {
-            case 0xf9: // graphics control extension
-              return false;
-
-            case 0xff: { // application extension
-              /*int blockSize = in.read();
-              if (blockSize != 11)
-                return true;
-              try {
-                b = new StringBuilder(blockSize);
-                for (int i = 0; i < blockSize; i++) {
-                  b.append((char) in.read());
-                }
-                if (b.toString().equals("NETSCAPE2.0")) {
-                  byte[] block = readGIFBlock(in, -1);
-                  if (block[0] == 1) {
-                    // loop count sub-block
-                    int b1 = ((int) block[1]) & 0xff;
-                    int b2 = ((int) block[2]) & 0xff;
-                    int loopCount = (b2 << 8) | b1;
-                    return loopCount == 0 || loopCount != 1;
-                  }
-                }
-              } catch (Throwable t) {
-                Log.e(t);
-              }*/
-              return true;
-            }
-
-            case 0xfe: // comment extension
-            case 0x01: // plain text extension
-            default:
-              skipGIFBlock(in);
+      switch (in.read()) {
+        case 0x2c: { // image descriptor
+          if (++imageCount > 1) {
+            return true;
           }
-          continue;
-        case 0x3b: // terminator
-          return false;
-        case 0x00: // bad byte, but keep going and see what happens break;
-        default:
+          skipGifBytes(in, 8); // position and size
+          int imageFlags = readGifByte(in);
+          if (BitwiseUtils.hasFlag(imageFlags, 0x80)) {
+            skipGifBytes(in, 3L * (2 << (imageFlags & 7)));
+          }
+          readGifByte(in); // minimum code size of LZW
+          skipGifSubBlocks(in);
+          break;
+        }
+        case 0x21: // extension
+          readGifByte(in);
+          skipGifSubBlocks(in);
+          break;
+        default: // the trailer, 0x3b, or the end of a broken file
           return false;
       }
     }
@@ -2919,6 +3032,23 @@ public class U {
     return bitmap != null && !bitmap.isRecycled();
   }
 
+  public static boolean hasTransparentPixels (Bitmap bitmap) {
+    if (!bitmap.hasAlpha()) {
+      return false;
+    }
+    int width = bitmap.getWidth();
+    int[] row = new int[width];
+    for (int y = 0; y < bitmap.getHeight(); y++) {
+      bitmap.getPixels(row, 0, width, 0, y, width, 1);
+      for (int pixel : row) {
+        if ((pixel >>> 24) != 0xff) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
   public static int calculateRemainingSeconds (long millis) {
     return (int) (Math.round((double) millis / 1000d));
   }
@@ -2949,10 +3079,85 @@ public class U {
     return pathString;
   }
 
+  public static @Nullable String resolveSharedFilePath (Uri uri) {
+    String path = tryResolveFilePath(Uri.parse(uri.toString()));
+    if (path.startsWith("content://")) {
+      return isInternalUri(Uri.parse(path)) ? null : path;
+    }
+    if (path.startsWith("http://") || path.startsWith("https://")) {
+      return path;
+    }
+    String canonicalPath = getCanonicalPath(path);
+    return canonicalPath == null || isInternalPath(canonicalPath) ? null : canonicalPath;
+  }
+
   public static boolean isInternalUri (Uri uri) {
-    String pathString = normalizeFilePath(uri.getPath());
-    File dir = AppContext.get().getFilesDir();
-    return !StringUtils.isEmpty(pathString) && pathString.startsWith(dir.getPath());
+    Uri parsed = Uri.parse(uri.toString());
+    if ("content".equalsIgnoreCase(parsed.getScheme())) {
+      if (!FileProvider.isOwnUri(parsed)) {
+        return false;
+      }
+      File file = FileProvider.getFileForUri(AppContext.get(), parsed);
+      return file == null || isInternalPath(file.getPath());
+    }
+    return isInternalPath(parsed.getPath());
+  }
+
+  public static boolean isInternalPath (@Nullable String path) {
+    if (StringUtils.isEmpty(path)) {
+      return false;
+    }
+    String canonicalPath = getCanonicalPath(path);
+    if (canonicalPath == null) {
+      return true;
+    }
+    Context context = AppContext.get();
+    if (canonicalPath.startsWith("/proc/") ||
+      isInsideDir(canonicalPath, context.getApplicationInfo().dataDir) ||
+      (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInsideDir(canonicalPath,
+        context.createDeviceProtectedStorageContext().getDataDir().getPath()))) {
+      return true;
+    }
+    // Shared storage folds case and invisible characters of names, e.g. a zero-width joiner
+    String appDir = foldName("/Android/data/" + context.getPackageName() + "/");
+    if (!foldName(canonicalPath + "/").contains(appDir)) {
+      return false;
+    }
+    File tdlibDir = context.getExternalFilesDir(null);
+    String tdlibPath = tdlibDir != null ? getCanonicalPath(tdlibDir.getPath()) : null;
+    // Android 4.2–4.4 also mounts the external storage at /storage/emulated/legacy
+    String legacyRoot = "/storage/emulated/legacy/";
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.JELLY_BEAN_MR1 &&
+      Build.VERSION.SDK_INT <= Build.VERSION_CODES.KITKAT && canonicalPath.startsWith(legacyRoot)) {
+      String root = getCanonicalPath(Environment.getExternalStorageDirectory().getPath());
+      if (!StringUtils.isEmpty(root)) {
+        canonicalPath = root + "/" + canonicalPath.substring(legacyRoot.length());
+      }
+    }
+    return StringUtils.isEmpty(tdlibPath) || !isInsideDir(canonicalPath, tdlibPath) ||
+      canonicalPath.length() == tdlibPath.length() ||
+      !TdlibManager.isExternalTdlibFile(canonicalPath.substring(tdlibPath.length() + 1));
+  }
+
+  private static String foldName (String name) {
+    return Build.VERSION.SDK_INT >= Build.VERSION_CODES.N ?
+      android.icu.text.Normalizer2.getNFKCCasefoldInstance().normalize(name) :
+      name.toLowerCase(Locale.ROOT);
+  }
+
+  public static @Nullable String getCanonicalPath (String path) {
+    try {
+      return new File(path).getCanonicalPath();
+    } catch (IOException e) {
+      return null;
+    }
+  }
+
+  private static boolean isInsideDir (String path, @Nullable String dir) {
+    String dirPath = StringUtils.isEmpty(dir) ? null : getCanonicalPath(dir);
+    return !StringUtils.isEmpty(dirPath) &&
+      path.regionMatches(true, 0, dirPath, 0, dirPath.length()) &&
+      (path.length() == dirPath.length() || path.charAt(dirPath.length()) == File.separatorChar);
   }
 
   public static byte[] decodeQuotedPrintable(final byte[] bytes) {
@@ -3433,8 +3638,9 @@ public class U {
         }
         android.content.ClipData.Item clipItem = clipData.getItemAt(0);
         if (clipData.getDescription().hasMimeType("text/html")) {
+          // The description may name HTML that the item doesn't have, e.g. a URI of that type
           String htmlText = clipItem.getHtmlText();
-          return TD.htmlToCharSequence(htmlText);
+          return htmlText != null ? TD.htmlToCharSequence(htmlText) : clipItem.getText();
         } else if (clipData.getDescription().hasMimeType("text/plain")) {
           return clipItem.getText();
         }
@@ -3491,7 +3697,7 @@ public class U {
     if (inputLanguages.isEmpty()) {
       try {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-          LocaleList locales = Resources.getSystem().getConfiguration().getLocales();
+          android.os.LocaleList locales = Resources.getSystem().getConfiguration().getLocales();
           for (int i = 0; i < locales.size(); i++) {
             String code = LocaleUtils.toBcp47Language(locales.get(i));
             if (!StringUtils.isEmpty(code) && !inputLanguages.contains(code))

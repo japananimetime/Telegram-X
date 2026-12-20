@@ -25,7 +25,6 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.CancellationSignal;
 import android.os.Handler;
-import android.os.LocaleList;
 import android.os.Looper;
 import android.text.format.DateFormat;
 import android.view.View;
@@ -200,7 +199,12 @@ public class UI {
 
   public static void startNotificationService () {
     if (Config.SERVICES_ENABLED) {
-      startService(new Intent(AppContext.get(), NetworkListenerService.class), false, false, null);
+      Intent intent = new Intent(AppContext.get(), NetworkListenerService.class);
+      if (Settings.instance().isReceivingPushMessages()) {
+        AppContext.get().stopService(intent);
+      } else {
+        startService(intent, false, false, null);
+      }
     }
   }
 
@@ -769,7 +773,10 @@ public class UI {
 
   public static void setSoftInputMode (BaseActivity context, int inputMode) {
     if (context != null) {
-      context.getWindow().setSoftInputMode(inputMode);
+      Window window = context.getWindow();
+      if (window.getAttributes().softInputMode != inputMode) {
+        window.setSoftInputMode(inputMode);
+      }
     }
   }
 
@@ -854,7 +861,7 @@ public class UI {
       try {
         Configuration configuration = Resources.getSystem().getConfiguration();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-          LocaleList locales = configuration.getLocales();
+          android.os.LocaleList locales = configuration.getLocales();
           for (int i = 0; i < locales.size(); i++) {
             String code = LocaleUtils.toBcp47Language(locales.get(i));
             if (!StringUtils.isEmpty(code))

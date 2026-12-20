@@ -18,6 +18,8 @@ obj
 /local.properties
 /keystore
 
+/tests
+
 libc++_shared.so
 
 # Claude Code config (may contain API tokens)

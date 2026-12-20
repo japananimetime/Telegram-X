@@ -1,6 +1,5 @@
 package tgx.gradle.plugin
 
-import Abi
 import Config
 import Sdk
 import com.android.build.api.dsl.ApplicationExtension
@@ -12,10 +11,7 @@ import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.*
-import tgx.gradle.findExtraFolders
-import tgx.gradle.gradleFlag
-import tgx.gradle.ndkVersionToMinSdk
-import tgx.gradle.requireFile
+import tgx.gradle.*
 import tgx.gradle.source.AppBuildVersionSource
 import tgx.gradle.source.KeystoreSource
 import java.io.File
@@ -23,70 +19,49 @@ import java.io.File
 @Suppress("UnstableApiUsage")
 open class ModulePlugin : Plugin<Project> {
   override fun apply(project: Project) {
-    val config by lazy {
-      try {
-        project.extensions.getByType<AppConfigurationExtension>().config.get()
-      } catch (_: Exception) {
-        null
-      }
-    }
-    val doNotObfuscate by lazy {
+    val config =
+      project.extensions.findByType<AppConfigurationExtension>()?.config?.get()
+    val doNotObfuscate =
       config?.doNotObfuscate ?: false
-    }
-    val useLegacyNdk by lazy {
-      try {
-        project.extensions.getByType<AppConfigurationExtension>().useLegacyNdk.get()
-      } catch (_: Exception) {
-        project.gradleFlag("useLegacyNdk").get()
-      }
-    }
-    val build by lazy {
+    val useLegacyNdk = (
+      project.extensions.findByType<AppConfigurationExtension>()?.useLegacyNdk ?:
+      project.gradleFlag("useLegacyNdk")
+    )
+    val build =
       config?.build ?:
       project.providers.of(AppBuildVersionSource::class) {
         parameters.version.set(
           project.isolated.rootProject.projectDirectory.file("version.properties")
         )
       }.get()
-    }
-    val appliedNdkVersion by lazy {
+
+    val appliedNdkVersion = useLegacyNdk.map { useLegacyNdk ->
       if (useLegacyNdk) {
         build.legacyNdkVersion
       } else {
         build.primaryNdkVersion
       }
-    }
+    }.get()
 
-    val abi by lazy {
-      project.providers.gradleProperty("abi")
-    }
+    val globalAbiFiltersProvider = (
+      project.extensions.findByType<AppConfigurationExtension>()?.abiFilters ?:
+      project.findAbiFilters(useLegacyNdk)
+    )
+    val globalAbiFilters = globalAbiFiltersProvider.get()
 
-    val enableSplitAbi by lazy {
-      try {
-        project.extensions.getByType<AppConfigurationExtension>().enableSplitAbi.get()
-      } catch (_: Exception) {
-        abi.map { it.isEmpty() }.orElse(true).get()
-      }
-    }
-
-    val globalAbiFilters by lazy {
-      try {
-        project.extensions.getByType<AppConfigurationExtension>().abiFilters.get()
-      } catch (_: Exception) {
-        project.providers.gradleProperty("android.injected.build.abi").map {
-          it.split(",")
-        }.orElse(
-          abi.map(Abi::toFilters).orElse(Abi.FILTERS)
-        ).map {
-          it.filter { abi ->
-            abi == "x86" || abi == "armeabi-v7a" || !useLegacyNdk
-          }
-        }.get()
-      }
-    }
+    val enableSplitAbi = (
+      project.extensions.findByType<AppConfigurationExtension>()?.enableSplitAbi ?:
+      project.needEnableSplitAbi(globalAbiFiltersProvider)
+    ).get()
 
     val libs = project.the<LibrariesForLibs>()
     project.dependencies {
       add("coreLibraryDesugaring", libs.desugaring)
+    }
+    project.configurations.named {
+      it == "compileOnly" || it == "testCompileOnly" || it == "androidTestCompileOnly"
+    }.configureEach {
+      dependencies.addLater(libs.vkryl.annotation)
     }
 
     project.afterEvaluate {
@@ -112,6 +87,10 @@ open class ModulePlugin : Plugin<Project> {
     }
 
     val androidExt = project.extensions.getByName("android")
+    if (androidExt !is TestExtension && !project.path.startsWith(":tests:") &&
+      project.rootDir.resolve("tests/.git").exists()) {
+      project.pluginManager.apply("tgx-tests-module")
+    }
     val keystore = config?.keystorePropertiesPath?.let { keystorePropertiesPath ->
       project.providers.of(KeystoreSource::class) {
         parameters.properties.set(
@@ -150,6 +129,8 @@ open class ModulePlugin : Plugin<Project> {
               Config.MIN_SDK_VERSION,
               ndkVersion.ndkVersionToMinSdk()
             )
+            // Legacy multidex, which minSdk 16 of legacy needs until AGP 11 drops it
+            @Suppress("DEPRECATION")
             multiDexEnabled = true
             if (!enableSplitAbi) {
               ndk.abiFilters += globalAbiFilters
@@ -176,6 +157,7 @@ open class ModulePlugin : Plugin<Project> {
                   "-DANDROID_PLATFORM=android-${selectedMinSdk}",
                   "-DANDROID_MIN_SDK_VERSION=${selectedMinSdk}",
                   "-DANDROID_STL=c++_shared",
+                  "-DTGX_BRANCH_PROTECTION=${if (variant.usesBranchProtection) "ON" else "OFF"}",
                   "-DTGX_FLAVOR=${variant.flavor}"
                 )
                 sourceSets.getByName(variant.flavor) {
@@ -220,6 +202,7 @@ open class ModulePlugin : Plugin<Project> {
               ndkVersion.ndkVersionToMinSdk()
             )
             targetSdk = build.targetSdkVersion
+            @Suppress("DEPRECATION")
             multiDexEnabled = true
             if (!enableSplitAbi) {
               ndk.abiFilters += globalAbiFilters
@@ -260,6 +243,7 @@ open class ModulePlugin : Plugin<Project> {
               isJniDebuggable = true
               isMinifyEnabled = false
 
+              @Suppress("DEPRECATION")
               multiDexKeepProguard = requireFile(project.layout.projectDirectory.file("multidex-rules.pro").asFile)
 
               ndk.debugSymbolLevel = "full"
@@ -288,6 +272,7 @@ open class ModulePlugin : Plugin<Project> {
               isMinifyEnabled = !doNotObfuscate
               isShrinkResources = !doNotObfuscate
 
+              @Suppress("DEPRECATION")
               multiDexKeepProguard = requireFile(project.layout.projectDirectory.file("multidex-rules.pro").asFile)
 
               ndk.debugSymbolLevel = "full"
@@ -320,17 +305,8 @@ open class ModulePlugin : Plugin<Project> {
               Config.MIN_SDK_VERSION,
               ndkVersion.ndkVersionToMinSdk()
             )
+            @Suppress("DEPRECATION")
             multiDexEnabled = true
-            if (!enableSplitAbi) {
-              ndk.abiFilters += globalAbiFilters
-              externalNativeBuild.cmake.abiFilters += globalAbiFilters
-            }
-          }
-          splits.abi {
-            isEnable = enableSplitAbi
-            reset()
-            include(*globalAbiFilters.toTypedArray())
-            isUniversalApk = false
           }
 
           sourceSets.configureEach {
