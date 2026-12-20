@@ -293,7 +293,7 @@ public class ForumTopicsController extends TelegramViewController<ForumTopicsCon
     adapter.setSearchResults(searchTopicResults, messageSearchResults, query);
 
     // ...and the server is asked too, because only the first pages of topics are loaded
-    tdlib.client().send(new TdApi.GetForumTopics(chatId, query, 0, 0, 0, 20), result -> {
+    tdlib.client().send(new TdApi.GetForumTopics(chatId, query, 0, false, false, 0, 0, 0, 20), result -> {
       if (result.getConstructor() != TdApi.ForumTopics.CONSTRUCTOR) {
         return;
       }
