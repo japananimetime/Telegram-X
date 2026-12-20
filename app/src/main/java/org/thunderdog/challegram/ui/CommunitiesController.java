@@ -55,6 +55,10 @@ public class CommunitiesController extends RecyclerViewController<Void> implemen
     adapter = new SettingsAdapter(this);
     buildCells();
     recyclerView.setAdapter(adapter);
+    loadCommunities();
+  }
+
+  private void loadCommunities () {
     tdlib.send(new TdApi.GetJoinedCommunities(), (communities, error) -> {
       if (error != null) {
         UI.showError(error);
@@ -63,6 +67,15 @@ public class CommunitiesController extends RecyclerViewController<Void> implemen
       final long[] ids = communities.communityIds;
       runOnUiThreadOptional(() -> setCommunityIds(ids));
     });
+  }
+
+  @Override
+  public void onFocus () {
+    super.onFocus();
+    if (communityIds != null) {
+      // A community may have been created or deleted on a screen opened from here
+      loadCommunities();
+    }
   }
 
   private void setCommunityIds (long[] communityIds) {
@@ -90,7 +103,27 @@ public class CommunitiesController extends RecyclerViewController<Void> implemen
 
   @Override
   public void onCommunityUpdated (TdApi.Community community) {
-    runOnUiThreadOptional(this::buildCells);
+    runOnUiThreadOptional(() -> {
+      if (!isJoined(community)) {
+        // Left, banned or deleted: the list of joined communities has changed
+        loadCommunities();
+      } else {
+        buildCells();
+      }
+    });
+  }
+
+  private static boolean isJoined (TdApi.Community community) {
+    if (community == null || community.status == null) {
+      return false;
+    }
+    switch (community.status.getConstructor()) {
+      case TdApi.CommunityMemberStatusCreator.CONSTRUCTOR:
+      case TdApi.CommunityMemberStatusAdministrator.CONSTRUCTOR:
+      case TdApi.CommunityMemberStatusMember.CONSTRUCTOR:
+        return true;
+    }
+    return false;
   }
 
   private void buildCells () {
@@ -110,6 +143,11 @@ public class CommunitiesController extends RecyclerViewController<Void> implemen
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       boolean first = true;
       for (long communityId : communityIds) {
+        TdApi.Community known = tdlib.cache().community(communityId);
+        if (known != null && !isJoined(known)) {
+          // TDLib may still list a community that was just deleted or left
+          continue;
+        }
         if (!first) {
           items.add(new ListItem(ListItem.TYPE_SEPARATOR));
         }
