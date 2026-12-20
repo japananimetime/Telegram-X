@@ -266,7 +266,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
 
   // counters
 
-  private final Counter viewCounter, replyCounter, shareCounter, isPinned, isEdited, isRestricted, isUnsupported;
+  private final Counter viewCounter, replyCounter, shareCounter, isPinned, isEphemeralMark, isEdited, isRestricted, isUnsupported;
   private Counter shrinkedReactionsCounter, reactionsCounter;
   private final ReactionsCounterDrawable reactionsCounterDrawable;
   private final Counter isChannelHeaderCounter;
@@ -473,6 +473,13 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       .callback(this)
       .drawable(R.drawable.deproko_baseline_pin_14, 14f, 0f, Gravity.CENTER_HORIZONTAL)
       .build();
+    this.isEphemeralMark = new Counter.Builder()
+      .noBackground()
+      .allBold(false)
+      .callback(this)
+      .drawable(R.drawable.baseline_visibility_14, 14f, 0f, Gravity.CENTER_HORIZONTAL)
+      .build();
+    this.isEphemeralMark.showHide(isEphemeral(), false);
     this.isEdited = new Counter.Builder()
       .noBackground()
       .allBold(false)
@@ -2299,6 +2306,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
 
       isPinned.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
       right -= isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
+      isEphemeralMark.draw(c, right, top, Gravity.RIGHT, 1f, view, getTimePartIconColorId());
+      right -= isEphemeralMark.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
       if (needMetadata) {
         right -= Screen.dp(COUNTER_ADD_MARGIN);
         if (replyCounter.getVisibility() > 0f) {
@@ -3559,6 +3568,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     }
 
     max -= isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN)) + Screen.dp(COUNTER_ADD_MARGIN);
+    max -= isEphemeralMark.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
     if (shouldShowMessageRestrictedWarning()) {
       if (isRestrictedByTelegram()) {
         max -= isRestricted.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN)) + Screen.dp(COUNTER_ADD_MARGIN);
@@ -4192,6 +4202,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     }
     isPinned.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
     startX += isPinned.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
+    isEphemeralMark.draw(c, startX, counterY, Gravity.LEFT, 1f, view, iconColorId);
+    startX += isEphemeralMark.getScaledWidth(Screen.dp(COUNTER_ICON_MARGIN));
 
     if (shouldShowMessageRestrictedWarning()) {
       if (isRestrictedByTelegram()) {
@@ -4309,6 +4321,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
       width += replyCounter.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN + COUNTER_ADD_MARGIN), isTarget);
     }
     width += isPinned.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN), isTarget);
+    width += isEphemeralMark.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN), isTarget);
     if (shouldShowMessageRestrictedWarning()) {
       if (isRestrictedByTelegram()) {
         width += isRestricted.getScaledOrTargetWidth(Screen.dp(COUNTER_ICON_MARGIN), isTarget);
@@ -5388,12 +5401,23 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     }
   }
 
+  /**
+   * Whether the message (or the content shown in it) is visible only to the current user:
+   * a bot's ephemeral message, or a regular message with ephemeral content.
+   */
+  public final boolean isEphemeral () {
+    return msg.receiverId != null || msg.ephemeralContent != null;
+  }
+
   private TdApi.ChatAdministrator administrator;
 
   private String getAdministratorSign () {
     String result = null;
     if (isSponsoredMessage()) {
       return null;
+    } else if (isEphemeral()) {
+      // Takes the admin title's place: "who else sees this" matters more than the sender's rank
+      result = Lang.getString(R.string.MessageVisibleOnlyToYou);
     } else if (administrator != null) {
       if (!StringUtils.isEmpty(administrator.customTitle))
         result = administrator.customTitle;
@@ -6352,6 +6376,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     }
     shareCounter.setCount(interactionInfo != null ? interactionInfo.forwardCount : 0, animated);
     isPinned.showHide(isPinned(), animated);
+    isEphemeralMark.showHide(isEphemeral(), animated);
 
     if (combinedMessages != null) {
       messageReactions.setReactions(combinedMessages);
@@ -7113,7 +7138,7 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
             }
             break;
         }
-      } else if (counter == replyCounter || counter == shareCounter || counter == shrinkedReactionsCounter || counter == isPinned || counter == isTranslatedCounter) {
+      } else if (counter == replyCounter || counter == shareCounter || counter == shrinkedReactionsCounter || counter == isPinned || counter == isEphemeralMark || counter == isTranslatedCounter) {
         if (useBubbles() || (flags & FLAG_HEADER_ENABLED) != 0) {
           layoutInfo();
         }
