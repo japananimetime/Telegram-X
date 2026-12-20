@@ -2560,6 +2560,17 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
     return cache;
   }
 
+  private ChatNonMemberTracker nonMemberTracker;
+
+  public ChatNonMemberTracker nonMembers () {
+    synchronized (dataLock) {
+      if (nonMemberTracker == null) {
+        nonMemberTracker = new ChatNonMemberTracker(this);
+      }
+      return nonMemberTracker;
+    }
+  }
+
   public TdlibEmojiManager emoji () {
     return emoji;
   }

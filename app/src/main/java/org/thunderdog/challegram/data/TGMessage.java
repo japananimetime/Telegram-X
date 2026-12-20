@@ -89,6 +89,7 @@ import org.thunderdog.challegram.navigation.ReactionsOverlayView;
 import org.thunderdog.challegram.navigation.TooltipOverlayView;
 import org.thunderdog.challegram.navigation.ViewController;
 import org.thunderdog.challegram.telegram.MessageEditMediaPending;
+import org.thunderdog.challegram.telegram.ChatNonMemberTracker;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibAccentColor;
 import org.thunderdog.challegram.telegram.TdlibDelegate;
@@ -2754,6 +2755,9 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     if (currentViews.attachToView(view) && view != null) {
       onMessageAttachedToView(view, true);
     }
+    if (view != null) {
+      checkSenderMembership();
+    }
   }
 
   public final void onDetachedFromView (@Nullable MessageView view) {
@@ -5411,6 +5415,57 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
 
   private TdApi.ChatAdministrator administrator;
 
+  // Sender writes to a channel's discussion group without being its member (through comments)
+  private boolean isNonMember;
+
+  private boolean canBeNonMember () {
+    return !isOutgoing() && !isSponsoredMessage() && !isEphemeral() &&
+      sender.isUser() && !sender.isAnonymousGroupAdmin() &&
+      tdlib.nonMembers().isTrackedChat(msg.chatId);
+  }
+
+  private void checkSenderMembership () {
+    if (isNonMember || administrator != null || !canBeNonMember()) {
+      // An administrator is a member by definition: nothing to ask
+      return;
+    }
+    final long userId = sender.getUserId();
+    switch (tdlib.nonMembers().getState(msg.chatId, userId)) {
+      case ChatNonMemberTracker.STATE_NON_MEMBER:
+        setSenderIsNonMember(true);
+        break;
+      case ChatNonMemberTracker.STATE_UNKNOWN:
+        // The answer comes through MessagesManager.onChatMembershipKnown
+        tdlib.nonMembers().request(msg.chatId, userId);
+        break;
+    }
+  }
+
+  public final void setSenderIsNonMember (boolean isNonMember) {
+    if (isNonMember && !canBeNonMember()) {
+      return;
+    }
+    if (this.isNonMember != isNonMember) {
+      this.isNonMember = isNonMember;
+      rebuildAdministratorSign();
+    }
+  }
+
+  private void rebuildAdministratorSign () {
+    if ((flags & FLAG_LAYOUT_BUILT) != 0) {
+      if (useBubbles()) {
+        buildHeader();
+        buildBubble(false);
+      } else {
+        buildTime();
+        buildHeader();
+      }
+      invalidate();
+    } else {
+      buildTime();
+    }
+  }
+
   private String getAdministratorSign () {
     String result = null;
     if (isSponsoredMessage()) {
@@ -5418,6 +5473,8 @@ public abstract class TGMessage implements InvalidateContentProvider, TdlibDeleg
     } else if (isEphemeral()) {
       // Takes the admin title's place: "who else sees this" matters more than the sender's rank
       result = Lang.getString(R.string.MessageVisibleOnlyToYou);
+    } else if (isNonMember) {
+      result = Lang.getString(R.string.MessageNotMemberSign);
     } else if (administrator != null) {
       if (!StringUtils.isEmpty(administrator.customTitle))
         result = administrator.customTitle;

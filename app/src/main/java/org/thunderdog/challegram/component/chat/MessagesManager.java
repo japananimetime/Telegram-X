@@ -53,6 +53,7 @@ import org.thunderdog.challegram.telegram.MessageEditListener;
 import org.thunderdog.challegram.telegram.MessageListManager;
 import org.thunderdog.challegram.telegram.MessageListener;
 import org.thunderdog.challegram.telegram.MessageThreadListener;
+import org.thunderdog.challegram.telegram.ChatNonMemberTracker;
 import org.thunderdog.challegram.telegram.Tdlib;
 import org.thunderdog.challegram.telegram.TdlibCache;
 import org.thunderdog.challegram.telegram.TdlibManager;
@@ -97,7 +98,7 @@ import tgx.td.MessageId;
 import tgx.td.Td;
 
 public class MessagesManager implements Client.ResultHandler, MessagesSearchManager.Delegate,
-  MessageListener, MessageEditListener, MessageThreadListener, Comparator<TGMessage>, TGPlayerController.PlayListBuilder, BaseActivity.PasscodeListener, TdlibCache.ChatMemberStatusChangeListener, TdlibSettingsManager.DismissMessageListener {
+  MessageListener, MessageEditListener, MessageThreadListener, Comparator<TGMessage>, TGPlayerController.PlayListBuilder, BaseActivity.PasscodeListener, TdlibCache.ChatMemberStatusChangeListener, ChatNonMemberTracker.Listener, TdlibSettingsManager.DismissMessageListener {
   private final MessagesController controller;
   private final Tdlib tdlib;
   private MessagesAdapter adapter;
@@ -231,7 +232,24 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
   }
 
   @Override
+  public void onChatMembershipKnown (long chatId, long userId, boolean isMember) {
+    if (loader.getChatId() != chatId) {
+      return;
+    }
+    for (int i = 0; i < adapter.getMessageCount(); i++) {
+      TGMessage msg = adapter.getMessage(i);
+      if (msg != null && msg.getSender().getUserId() == userId) {
+        msg.setSenderIsNonMember(!isMember);
+      }
+    }
+  }
+
+  @Override
   public void onChatMemberStatusChange (long chatId, TdApi.ChatMember member) {
+    if (member.memberId.getConstructor() == TdApi.MessageSenderUser.CONSTRUCTOR && tdlib.nonMembers().isTrackedChat(chatId)) {
+      // Someone joined or left while the chat is open: no need to ask again
+      tdlib.nonMembers().setMembership(chatId, ((TdApi.MessageSenderUser) member.memberId).userId, TD.isMember(member.status, false));
+    }
     tdlib.ui().post(() -> {
       if (loader.getChatId() == chatId && chatAdmins != null && member.memberId.getConstructor() == TdApi.MessageSenderUser.CONSTRUCTOR) {
         final long userId = ((TdApi.MessageSenderUser) member.memberId).userId;
@@ -3935,6 +3953,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         tdlib.listeners().unsubscribeFromMessageUpdates(lastSubscribedChatId, this);
         tdlib.listeners().unsubscribeFromMessageEditUpdates(lastSubscribedChatId, this);
         tdlib.cache().removeChatMemberStatusListener(lastSubscribedChatId, this);
+        tdlib.nonMembers().removeListener(this);
       }
       lastSubscribedChatId = chatId;
       if (chatId != 0) {
@@ -3942,6 +3961,7 @@ public class MessagesManager implements Client.ResultHandler, MessagesSearchMana
         tdlib.listeners().subscribeToMessageUpdates(chatId, this);
         tdlib.listeners().subscribeToMessageEditUpdates(chatId, this);
         tdlib.cache().addChatMemberStatusListener(lastSubscribedChatId, this);
+        tdlib.nonMembers().addListener(this);
       }
     }
     ThreadInfo messageThread = loader.getMessageThread();
