@@ -7973,6 +7973,7 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
     if (update.message.sendingState == null) {
       updateForumTopicsCacheOnNewMessage(update.message);
+      applyForumTopicServiceMessage(update.message);
     }
 
     listeners.updateNewMessage(update);
@@ -8948,6 +8949,64 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
       chat.videoChat = update.videoChat;
     }
     listeners.updateChatVideoChat(update);
+  }
+
+  /**
+   * TDLib doesn't always follow a "topic renamed / closed / hidden" service message with
+   * updateForumTopicInfo (seen for renames, #1104), which left the old title on screen until
+   * the topic list was reloaded. Apply the change carried by the service message to the
+   * cached info and dispatch it the same way; a no-op when TDLib has already delivered it.
+   */
+  @TdlibThread
+  private void applyForumTopicServiceMessage (TdApi.Message message) {
+    if (message.topicId == null || message.topicId.getConstructor() != TdApi.MessageTopicForum.CONSTRUCTOR) {
+      return;
+    }
+    final int constructor = message.content.getConstructor();
+    if (constructor != TdApi.MessageForumTopicEdited.CONSTRUCTOR &&
+        constructor != TdApi.MessageForumTopicIsClosedToggled.CONSTRUCTOR &&
+        constructor != TdApi.MessageForumTopicIsHiddenToggled.CONSTRUCTOR) {
+      return;
+    }
+    final int forumTopicId = ((TdApi.MessageTopicForum) message.topicId).forumTopicId;
+    TdApi.ForumTopicInfo info;
+    synchronized (dataLock) {
+      TdApi.ForumTopic cached = findCachedForumTopicLocked(message.chatId, forumTopicId);
+      info = cached != null ? cached.info : forumTopicInfos.get(message.chatId + "_" + forumTopicId);
+    }
+    if (info == null) {
+      return;
+    }
+    String name = info.name;
+    TdApi.ForumTopicIcon icon = info.icon;
+    boolean isClosed = info.isClosed, isHidden = info.isHidden;
+    switch (constructor) {
+      case TdApi.MessageForumTopicEdited.CONSTRUCTOR: {
+        TdApi.MessageForumTopicEdited edited = (TdApi.MessageForumTopicEdited) message.content;
+        if (!StringUtils.isEmpty(edited.name)) {
+          name = edited.name;
+        }
+        if (edited.editIconCustomEmojiId) {
+          icon = new TdApi.ForumTopicIcon(icon != null ? icon.color : 0, edited.iconCustomEmojiId);
+        }
+        break;
+      }
+      case TdApi.MessageForumTopicIsClosedToggled.CONSTRUCTOR:
+        isClosed = ((TdApi.MessageForumTopicIsClosedToggled) message.content).isClosed;
+        break;
+      case TdApi.MessageForumTopicIsHiddenToggled.CONSTRUCTOR:
+        isHidden = ((TdApi.MessageForumTopicIsHiddenToggled) message.content).isHidden;
+        break;
+    }
+    boolean iconChanged = icon != info.icon && (icon == null || info.icon == null || icon.customEmojiId != info.icon.customEmojiId);
+    if (StringUtils.equalsOrBothEmpty(name, info.name) && !iconChanged && isClosed == info.isClosed && isHidden == info.isHidden) {
+      return;
+    }
+    updateForumTopicInfo(new TdApi.UpdateForumTopicInfo(new TdApi.ForumTopicInfo(
+      info.chatId, info.forumTopicId, name, icon, info.creationDate, info.creatorId,
+      info.isGeneral, info.isOutgoing, isClosed, isHidden,
+      info.isNameImplicit && StringUtils.equalsOrBothEmpty(name, info.name)
+    )));
   }
 
   @TdlibThread
