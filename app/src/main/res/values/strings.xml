@@ -1626,7 +1626,7 @@
   <string name="CommunityChatShow">Show to all members</string>
   <string name="CommunityChatRemove">Remove from community</string>
   <string name="CommunityChatRemoveConfirm">Remove %1$s from this community?</string>
-  <string name="CommunityChatsHint">Tap a chat to open it, hide it from members or remove it from the community.</string>
+  <string name="CommunityChatsHint">Tap a chat to open it or remove it from the community. Who can see a chat is chosen when it is added.</string>
   <string name="CommunityRequestApprove">Approve</string>
   <string name="CommunityRequestDecline">Decline</string>
   <string name="CommunityRequestsApproveAll">Approve all</string>
@@ -1673,7 +1673,8 @@
   <string name="CommunityPermAddChatsInfo">When this is off, chats that members add wait for an administrator\'s approval.</string>
   <string name="CommunityNotifications">Notifications</string>
   <string name="CommunityCollapse">Show as one entry in the chat list</string>
-  <string name="CommunityCollapseInfo">When this is off, the chats of the community appear separately and the community leaves your chat folders. Neurogram X doesn\'t draw the single entry in its own chat list yet; the setting applies to your account in other Telegram apps.</string>
+  <string name="CommunityCollapseInfo">When this is off, the chats of the community appear separately and the community leaves your chat folders.</string>
+  <string name="CommunityShowChatsSeparately">Show chats separately</string>
   <string name="CommunityDelete">Delete community</string>
   <string name="CommunityDeleteInfo">The chats stay; only the community that groups them is deleted.</string>
   <string name="CommunityDeleteConfirm">Delete the community %1$s? This can\'t be undone.</string>

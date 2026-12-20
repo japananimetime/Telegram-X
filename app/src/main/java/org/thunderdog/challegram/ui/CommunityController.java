@@ -469,21 +469,19 @@ public class CommunityController extends RecyclerViewController<CommunityControl
     if (communityChat == null) {
       return false;
     }
-    final boolean isHidden = communityChat.isHidden;
-    IntList ids = new IntList(3);
-    StringList strings = new StringList(3);
-    IntList colors = new IntList(3);
-    IntList icons = new IntList(3);
+    // No Hide / Show here: for a chat that is already in the community the server answers
+    // PEER_LINK_NOT_MODIFIED to communities.togglePeerLink with another visibility (checked 2026-12-20 as
+    // the owner of both), and TDLib has no other function for it. Visibility is chosen when a chat is added.
+    IntList ids = new IntList(2);
+    StringList strings = new StringList(2);
+    IntList colors = new IntList(2);
+    IntList icons = new IntList(2);
     if (withOpen) {
       ids.append(R.id.btn_communityChatOpen);
       strings.append(R.string.CommunityChatOpen);
       colors.append(OptionColor.NORMAL);
       icons.append(R.drawable.baseline_forum_24);
     }
-    ids.append(isHidden ? R.id.btn_communityChatShow : R.id.btn_communityChatHide);
-    strings.append(isHidden ? R.string.CommunityChatShow : R.string.CommunityChatHide);
-    colors.append(OptionColor.NORMAL);
-    icons.append(isHidden ? R.drawable.baseline_visibility_24 : R.drawable.baseline_eye_off_24);
     ids.append(R.id.btn_communityChatRemove);
     strings.append(R.string.CommunityChatRemove);
     colors.append(OptionColor.RED);
@@ -492,17 +490,6 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       (itemView, id) -> {
         if (id == R.id.btn_communityChatOpen) {
           tdlib.ui().openChat(this, chatId, null);
-        } else if (id == R.id.btn_communityChatShow || id == R.id.btn_communityChatHide) {
-          // TODO(sync-2026-12): the official TDLib has no setCommunityChatIsHidden. addCommunityChat sends the same
-          // server request (communities.togglePeerLink with the visible/hidden flag) for a chat that is already
-          // in the community, but TDLib allows it only for the owner of the chat, while the fork's function
-          // required canEditChatList in the community. For other administrators this fails with
-          // "Have not enough rights" until TDLib gets a dedicated function.
-          tdlib.send(new TdApi.AddCommunityChat(communityId(), chatId, id == R.id.btn_communityChatHide), (ok, error) -> {
-            if (error != null) {
-              UI.showError(error);
-            }
-          });
         } else if (id == R.id.btn_communityChatRemove) {
           showOptions(Lang.getStringBold(R.string.CommunityChatRemoveConfirm, tdlib.chatTitle(chatId)),
             new int[] {R.id.btn_communityChatRemove, R.id.btn_cancel},

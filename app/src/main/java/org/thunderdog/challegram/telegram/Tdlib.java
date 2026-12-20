@@ -8255,6 +8255,10 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
         chatList.clear();
       }
     }
+    final CollapsedCommunities collapsedCommunities = this.collapsedCommunities;
+    if (collapsedCommunities != null) {
+      collapsedCommunities.reset();
+    }
     synchronized (dataLock) {
       // Clear all forum caches under dataLock on full reset (logout / account switch /
       // resync) so stale topic snapshots, unread-topic badges and in-flight markers from
@@ -13434,6 +13438,25 @@ public class Tdlib implements TdlibProvider, Settings.SettingsChangeListener, Da
 
   public TdlibSingleUnreadReactionsManager singleUnreadReactionsManager () {
     return unreadReactionsManager;
+  }
+
+  private volatile CollapsedCommunities collapsedCommunities;
+  private final Object collapsedCommunitiesLock = new Object();
+
+  /**
+   * Communities, chats of which the main chat list shows as one entry. Created on demand.
+   */
+  public CollapsedCommunities collapsedCommunities () {
+    CollapsedCommunities communities = collapsedCommunities;
+    if (communities == null) {
+      synchronized (collapsedCommunitiesLock) {
+        communities = collapsedCommunities;
+        if (communities == null) {
+          collapsedCommunities = communities = new CollapsedCommunities(this);
+        }
+      }
+    }
+    return communities;
   }
 
   @Nullable

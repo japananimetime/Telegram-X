@@ -136,6 +136,90 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
     return new TGChat(context, context.tdlib().chatList(ChatPosition.CHAT_LIST_ARCHIVE), true);
   }
 
+  // Entries of communities, chats of which are collapsed. Located right after the archive, before all chats.
+
+  private int communityCount;
+
+  /**
+   * Number of entries at the start of {@link #chats} that are not chats of the list: archive and communities.
+   * Indexes that come from the chat list have to be shifted by this value.
+   */
+  private int headerCount () {
+    return (hasArchive ? 1 : 0) + communityCount;
+  }
+
+  private int firstCommunityIndex () {
+    return hasArchive ? 1 : 0;
+  }
+
+  public boolean hasCommunities () {
+    return communityCount > 0;
+  }
+
+  public void setCommunities (long[] communityIds) {
+    final int startIndex = firstCommunityIndex();
+    boolean changed = communityIds.length != communityCount;
+    if (!changed) {
+      for (int i = 0; i < communityCount; i++) {
+        if (chats.get(startIndex + i).getCommunityId() != communityIds[i]) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (!changed) {
+      updateCommunities();
+      return;
+    }
+    final boolean hadChats = hasChats();
+    final int oldCount = communityCount;
+    for (int i = oldCount - 1; i >= 0; i--) {
+      chats.remove(startIndex + i).performDestroy();
+    }
+    for (int i = 0; i < communityIds.length; i++) {
+      TGChat community = new TGChat(context, communityIds[i], false);
+      community.makeMeasures();
+      chats.add(startIndex + i, community);
+    }
+    communityCount = communityIds.length;
+    if (hadChats != hasChats()) {
+      // The row with the number of chats appears or disappears along with the first or the last entry
+      notifyDataSetChanged();
+    } else {
+      final int position = getItemPositionByChatIndex(startIndex);
+      if (oldCount > 0) {
+        notifyItemRangeRemoved(position, oldCount);
+      }
+      if (communityCount > 0) {
+        final int firstItem = layoutManager.findFirstVisibleItemPosition();
+        final View firstView = firstItem != -1 ? layoutManager.findViewByPosition(firstItem) : null;
+        final int offset = firstView != null ? layoutManager.getDecoratedTop(firstView) : 0;
+        notifyItemRangeInserted(position, communityCount);
+        if (firstItem != -1 && firstItem <= position) {
+          // Otherwise new entries are inserted above the visible part of the list
+          layoutManager.scrollToPositionWithOffset(firstItem, offset);
+        }
+      }
+    }
+    checkArchive();
+    updateInfo();
+    invalidateAttachedItemDecorations();
+    context.checkListState();
+  }
+
+  /**
+   * Something has changed in a community or in one of its chats
+   */
+  public void updateCommunities () {
+    if (communityCount > 0) {
+      final int startIndex = firstCommunityIndex();
+      for (int i = 0; i < communityCount; i++) {
+        chats.get(startIndex + i).onCommunityChanged();
+      }
+      notifyItemRangeChanged(getItemPositionByChatIndex(startIndex), communityCount);
+    }
+  }
+
   @Retention(RetentionPolicy.SOURCE)
   @IntDef({
     ArchiveUpdate.ALL,
@@ -197,7 +281,7 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
         } else if (chats.size() == 0) {
           holder.setEmpty(R.string.NoChats);
         } else {
-          holder.setInfo(Lang.pluralBold(totalRes != 0 ? totalRes : R.string.xChats, hasArchive ? chats.size() - 1 : chats.size()));
+          holder.setInfo(Lang.pluralBold(totalRes != 0 ? totalRes : R.string.xChats, chats.size() - headerCount()));
         }
         break;
       }
@@ -664,6 +748,14 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
     int fromIndex = getChatIndexByItemPosition(fromPosition);
     int toIndex = getChatIndexByItemPosition(toPosition);
     ArrayUtils.move(chatIds, fromIndex - promotedCount, toIndex - promotedCount);
+    if (communityCount > 0) {
+      // Pinned chats of collapsed communities are not displayed here, but they have to stay pinned
+      for (Long pinnedChatId : context.tdlib().getPinnedChats(context.chatList())) {
+        if (context.isCollapsedChat(pinnedChatId) && !chatIds.contains(pinnedChatId)) {
+          chatIds.add(pinnedChatId);
+        }
+      }
+    }
     context.tdlib().send(new TdApi.SetPinnedChats(context.chatList(), ArrayUtils.asArray(chatIds)), context.tdlib().typedOkHandler());
   }
 
@@ -729,8 +821,8 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
   }
 
   public int removeChatById (TdApi.Chat chat, int fromIndex, Tdlib.ChatChange changeInfo) {
-    final int chatIndex = hasArchive ? fromIndex + 1 : fromIndex;
-    if (chatIndex != -1) {
+    final int chatIndex = fromIndex + headerCount();
+    if (fromIndex != -1) {
       TGChat removedChat = removeChat(chatIndex);
       if (removedChat.getChatId() != chat.id)
         throw new IllegalStateException();
@@ -753,10 +845,9 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
 
   public int moveChat (TdApi.Chat chat, int fromIndex, int toIndex, Tdlib.ChatChange changeInfo) {
     TGChat parsedChat;
-    if (hasArchive) {
-      fromIndex++;
-      toIndex++;
-    }
+    final int headerCount = headerCount();
+    fromIndex += headerCount;
+    toIndex += headerCount;
     parsedChat = chats.remove(fromIndex);
 
     boolean invalidateDecorations = changeInfo.metadataChanged() ||
@@ -784,7 +875,7 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
 
   public int addChat (TdApi.Chat chat, int atIndex, Tdlib.ChatChange changeInfo) {
     TGChat newChat = new TGChat(context.getParentOrSelf(), context.chatList(), chat, false);
-    int index = hasArchive ? atIndex + 1 : atIndex;
+    int index = atIndex + headerCount();
     newChat.makeMeasures();
     int flags = changeInfo.metadataChanged() ? ORDER_INVALIDATE_DECORATIONS : 0;
     addChat(index, newChat);
@@ -795,7 +886,7 @@ public class ChatsAdapter extends RecyclerView.Adapter<ChatsViewHolder> {
   }
 
   public int updateChat (TdApi.Chat chat, int index, Tdlib.ChatChange changeInfo) {
-    final int chatIndex = hasArchive ? index + 1 : index;
+    final int chatIndex = index + headerCount();
     TGChat parsedChat = chats.get(chatIndex);
     if (parsedChat.getChatId() != chat.id)
       throw new IllegalStateException();

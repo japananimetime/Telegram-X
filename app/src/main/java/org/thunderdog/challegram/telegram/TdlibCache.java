@@ -868,6 +868,14 @@ public class TdlibCache implements LiveLocationManager.OutputDelegate, CleanupSt
     communityListeners.remove(communityId, listener);
   }
 
+  public void addGlobalCommunityListener (CommunityDataChangeListener listener) {
+    communityGlobalListeners.add(listener);
+  }
+
+  public void removeGlobalCommunityListener (CommunityDataChangeListener listener) {
+    communityGlobalListeners.remove(listener);
+  }
+
   public void subscribeToSecretChatUpdates (int secretChatId, SecretChatDataChangeListener listener) {
     putSecretChatListener(secretChatId, listener);
   }
