@@ -288,31 +288,7 @@ public class CommunityController extends RecyclerViewController<CommunityControl
       return;
     }
 
-    if (fullInfo != null && isAdministrator(community)) {
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityAdmins, R.drawable.baseline_stars_24, R.string.CommunityAdministrators));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityBanned, R.drawable.baseline_block_24, R.string.CommunityBanned));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityAddRequests, R.drawable.baseline_group_add_24, R.string.CommunityAddChatRequests));
-      if (canBanMembers(community)) {
-        // TDLib: changing member permissions needs the right to ban members
-        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityPermAddChats, 0, R.string.CommunityPermAddChats));
-      }
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, canBanMembers(community) ? R.string.CommunityPermAddChatsInfo : R.string.CommunityAdminInfo));
-    }
-
-    if (fullInfo != null && isMember(community)) {
-      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityNotifications, 0, R.string.CommunityNotifications));
-      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
-      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityCollapse, 0, R.string.CommunityCollapse));
-      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
-      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunityCollapseInfo));
-    }
-
+    // Chats come first: the screen is what a collapsed community opens from the chat list
     items.add(new ListItem(ListItem.TYPE_HEADER, 0, 0, R.string.CommunityChats));
     if (fullInfo == null) {
       items.add(new ListItem(ListItem.TYPE_PROGRESS));
@@ -358,6 +334,32 @@ public class CommunityController extends RecyclerViewController<CommunityControl
         }
       }
     }
+
+    if (fullInfo != null && isAdministrator(community)) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityAdmins, R.drawable.baseline_stars_24, R.string.CommunityAdministrators));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityBanned, R.drawable.baseline_block_24, R.string.CommunityBanned));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_VALUED_SETTING_COMPACT, R.id.btn_communityAddRequests, R.drawable.baseline_group_add_24, R.string.CommunityAddChatRequests));
+      if (canBanMembers(community)) {
+        // TDLib: changing member permissions needs the right to ban members
+        items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+        items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityPermAddChats, 0, R.string.CommunityPermAddChats));
+      }
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, canBanMembers(community) ? R.string.CommunityPermAddChatsInfo : R.string.CommunityAdminInfo));
+    }
+
+    if (fullInfo != null && isMember(community)) {
+      items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityNotifications, 0, R.string.CommunityNotifications));
+      items.add(new ListItem(ListItem.TYPE_SEPARATOR));
+      items.add(new ListItem(ListItem.TYPE_RADIO_SETTING, R.id.btn_communityCollapse, 0, R.string.CommunityCollapse));
+      items.add(new ListItem(ListItem.TYPE_SHADOW_BOTTOM));
+      items.add(new ListItem(ListItem.TYPE_DESCRIPTION, 0, 0, R.string.CommunityCollapseInfo));
+    }
+
     if (isCreator(community)) {
       items.add(new ListItem(ListItem.TYPE_SHADOW_TOP));
       items.add(new ListItem(ListItem.TYPE_SETTING, R.id.btn_communityDelete, R.drawable.baseline_delete_forever_24, R.string.CommunityDelete).setTextColorId(ColorId.textNegative));
