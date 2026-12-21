@@ -463,12 +463,25 @@ public class TGCallService extends Service implements
     cpuWakelock.release();
     final AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
     boolean isBtHeadsetConnected = this.isBtHeadsetConnected;
-    RunnableBool disconnectBt = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && isBtHeadsetConnected ? (delayed) -> {
-      am.stopBluetoothSco();
-      Log.d(Log.TAG_VOIP, "AudioManager.stopBluetoothSco (in onDestroy), delayed: %b", delayed);
-      am.setSpeakerphoneOn(false);
-      Log.d(Log.TAG_VOIP, "AudioManager.setSpeakerphoneOn(false) (in onDestroy), delayed: %b", delayed);
-    } : null;
+    RunnableBool disconnectBt;
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+      // The device chosen via setCommunicationDevice() stays selected for as long as the app process lives.
+      // Without clearing it, a Bluetooth headset is kept in its call (SCO) profile after the call,
+      // and media plays in call quality until Bluetooth is toggled.
+      disconnectBt = (delayed) -> {
+        am.clearCommunicationDevice();
+        Log.d(Log.TAG_VOIP, "AudioManager.clearCommunicationDevice (in onDestroy), delayed: %b", delayed);
+      };
+    } else if (isBtHeadsetConnected) {
+      disconnectBt = (delayed) -> {
+        am.stopBluetoothSco();
+        Log.d(Log.TAG_VOIP, "AudioManager.stopBluetoothSco (in onDestroy), delayed: %b", delayed);
+        am.setSpeakerphoneOn(false);
+        Log.d(Log.TAG_VOIP, "AudioManager.setSpeakerphoneOn(false) (in onDestroy), delayed: %b", delayed);
+      };
+    } else {
+      disconnectBt = null;
+    }
     try {
       if (!soundPoolMap.isProbablyPlaying()) {
         if (disconnectBt != null) {
