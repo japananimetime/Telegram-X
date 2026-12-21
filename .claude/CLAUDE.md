@@ -13,23 +13,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Environment & Build (Windows)
 
-Development happens on **Windows** with **JDK 21**. Two shells are in play: **PowerShell** (gradle, git, adb) and **Git Bash** (POSIX `scripts/*.sh`).
+Development happens on **Windows** with **JDK 25** (JDK 21 no longer builds since the 2026-10 upstream sync). Two shells are in play: **PowerShell** (gradle, git, adb) and **Git Bash** (POSIX `scripts/*.sh`).
 
 **Always set `GRADLE_USER_HOME` before building** — there is a Gradle junction bug on this machine that fails builds otherwise (point it at any stable path outside the repo):
 
 ```powershell
+$env:JAVA_HOME = "<path-to-jdk-25>"; $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
 $env:GRADLE_USER_HOME = "<path-outside-the-repo>\.gradle"
-.\gradlew.bat :app:compileLatestX64DebugJavaWithJavac   # fast compile check
-.\gradlew.bat :app:assembleLatestArm64Debug             # device (ARM64) APK
-.\gradlew.bat :app:assembleLatestX64Debug               # emulator (x86_64) APK
-.\gradlew.bat assembleUniversalRelease                   # release
+.\gradlew.bat :app:compileLatestDebugJavaWithJavac -Pabi=x86_64   # fast compile check
+.\gradlew.bat :app:assembleLatestDebug -Pabi=arm64               # device (ARM64) APK
+.\gradlew.bat :app:assembleLatestDebug -Pabi=x86_64              # emulator (x86_64) APK
 ```
 
-* APK outputs: `app/build/outputs/apk/`, named `Neurogram-X-<version>-<abi>-<type>.apk`.
+* The ABI is a property now (`-Pabi=arm64|x86_64|universal|…`); the old per-ABI tasks (`assembleLatestArm64Debug`, `compileLatestX64Debug…`) are gone. A release build has not been run since the 2026-12 sync.
+* APK outputs: `app/build/outputs/apk/latest/<type>/`, named `Neurogram-X-<version>-<abi>-<type>.apk`.
+* Toolchain (pinned in `version.properties`): NDK `30.0.16248370` + `23.2.8568313`, build-tools `37.0.0`, platform `android-37.2`, CMake `3.22.1`, Rust (rustup) for the Android targets.
+* Windows also needs **MSYS2** (`msys2.dir=C:/msys64` in `local.properties`) with `diffutils`, `nasm` and `mingw-w64-ucrt-x86_64-gcc`.
+* Run only one Gradle build at a time; `gradlew --stop` frees the daemon's memory.
 * Native build works (`externalNativeBuild*`); `app/.cxx` may be junctioned to another drive to dodge a full `F:`.
-* The `F:` drive is chronically near-full — prefer `C:`/`G:` for heavy/cold builds.
-* Setup after fresh clone: `scripts/setup.sh` (Git Bash), or `scripts/setup.sh --skip-sdk-setup`. It also re-applies the fork's tgcalls/webrtc patches (`app/jni/tgvoip/patches`).
-* **Linux** works too (CachyOS, zsh): SDK at `~/Android/Sdk` (NDK 27.3 + 23.2, build-tools 37, android-37), `./gradlew …`, no `GRADLE_USER_HOME` workaround needed. Any clone used for building needs a remote named `origin`.
+* The `F:` drive is chronically near-full — prefer `C:` for heavy/cold builds.
+* Setup after fresh clone: `git lfs install` first (the `tdlib` submodule stores its libraries in LFS), then `scripts/setup.sh` (Git Bash), or `scripts/setup.sh --skip-sdk-setup`. It also re-applies the fork's tgcalls/webrtc patches (`app/jni/tgvoip/patches`); re-apply them after every `git submodule update`.
+* Switching from a pre-2026-10 branch leaves stale generated files in `app/src` and in-tree configure output in `app/jni/third_party/{libvpx,ffmpeg}` that break the build; use a clean checkout or worktree.
+* **Linux** works too (CachyOS, zsh): SDK at `~/Android/Sdk` with the same pinned versions, `./gradlew …`, no `GRADLE_USER_HOME` workaround needed. Any clone used for building needs a remote named `origin`.
 
 ### Signing & the "experimental build" flag (important)
 
@@ -43,7 +48,7 @@ A build is flagged **experimental** when no keystore is configured (`buildSrc/..
 
 ### On-device testing
 
-The dev device is a phone over **wireless ADB** (`adb connect <ip:port>`). Build the matching ABI (the phone is ARM → `assembleLatestArm64Debug`), `adb install -r`, and read crashes with `adb logcat`. Prefer verifying by building/running over guessing.
+The dev device is a phone over **wireless ADB** (`adb connect <ip:port>`). Build the matching ABI (the phone is ARM → `:app:assembleLatestDebug -Pabi=arm64`), `adb install -r`, and read crashes with `adb logcat`. Prefer verifying by building/running over guessing.
 
 ## Git Workflow
 
@@ -62,16 +67,16 @@ git push fork <branch-name>     # fork = git@github.com:japananimetime/Telegram-
 | Branch | Purpose |
 |--------|---------|
 | `main` | Tracks upstream Telegram X |
-| `core/upstream-2026-09` | Current base: upstream main (2026-09) + all fork features, one commit per feature cluster (see `docs/notes/Upstream Sync 2026-09.md`) |
-| `feature/communities` | Telegram Communities UI (on `core/upstream-2026-09`); needs the patched TDLib below |
+| `all-features-combined` | **Current base and product branch**: upstream main (2026-12-19) + all fork features. Never commit here directly |
+| `sync/upstream-2026-12` | The 2026-12 upstream merge itself (conflict resolution + call code ported to upstream's new tgcalls/webrtc); see `docs/notes/Upstream Sync 2026-12.md` |
+| `core/upstream-2026-09` | Previous base (upstream 2026-09); superseded |
 | `base/tdlib`, `core/tdlib` | Old (pre-2026-09) core with the custom rich-messages TDLib |
-| `feature/*` | Isolated features: `native-video-calls`/`calls`, `stories`, `mini-apps`, `gifts`, `stars`, `premium-billing`, `quotes`, `forum-topics`, `saved-tags`, `profile-notes`, `playback-speed`, `disposable-voices`, `reactions-improvements`, `voice-transcription`, `rich-messages`, `community-features` |
-| `all-features-combined` | Integration of feature branches |
+| `feature/*`, `fix/*` | One branch per change, merged into `all-features-combined`. Older isolated features: `native-video-calls`/`calls`, `stories`, `mini-apps`, `gifts`, `stars`, `premium-billing`, `quotes`, `forum-topics`, `saved-tags`, `profile-notes`, `playback-speed`, `disposable-voices`, `reactions-improvements`, `voice-transcription`, `rich-messages`, `community-features` |
 | `parity-fixes/*` | Active working branch (calls + parity fixes + on-device hardening) |
 
 ## Calls (native tgcalls)
 
-Voice/video calling is **native `tgcalls`** + `webrtc`, built by upstream's `app/jni/tgvoip/CMakeLists.txt` (+ `BuildTgCalls.cmake`); fork additions `group_call.cpp` / `video_capture_context.h` live next to `tgvoip.cpp`, sources under `app/jni/tgvoip/third_party/{tgcalls,webrtc,…}`; `tgcallsjni` links FFmpeg for group-call streaming parts. It supports 1:1 video, group video chats, and screen sharing. The **`NTgCalls`** library was evaluated and **abandoned** — `deprecated/ntgcalls*` branches are superseded by the native tgcalls work (#856). Do not reintroduce ntgcalls.
+Voice/video calling is **native `tgcalls`** + `webrtc`, built by upstream's `app/jni/tgvoip/CMakeLists.txt` (+ `BuildTgCalls.cmake`); fork additions `group_call.cpp` / `video_capture_context.h` live next to `tgvoip.cpp`, sources under `app/jni/tgvoip/third_party/{tgcalls,webrtc,…}`; since the 2026-12 sync it follows upstream's new tgcalls, which dropped the broadcast/streaming mode, so `tgcallsjni` no longer links FFmpeg and the Java capturer is `org.telegram.messenger.voip.VideoCapturerDevice`. It supports 1:1 video, group video chats, and screen sharing (after the port only 1:1 voice has been confirmed on a device). The **`NTgCalls`** library was evaluated and **abandoned** — `deprecated/ntgcalls*` branches are superseded by the native tgcalls work (#856). Do not reintroduce ntgcalls.
 
 ## Issue Tracking (MantisBT)
 
@@ -158,11 +163,11 @@ tdlib.client().send(new TdApi.GetChat(chatId), result -> {
 
 **Never hand-edit** `TdCompileAssert.kt` / `TdUnsupported.kt` / `TdEqualsTo.kt` in `vkryl/td` — they are regenerated from `TdApi.java` by `generateResourcesAndThemes`.
 
-### Fork TDLib (`japananimetime/tdlib`)
+### TDLib submodule
 
-The `tdlib` submodule points at `japananimetime/tdlib`, a flattened snapshot of upstream `TGX-Android/tdlib` with `.so` files as regular blobs (no git-lfs needed):
-* `tgx/tdlib-42e6a52-flat` — official TDLib `42e6a52`, libs layout fixed (upstream's `install.sh` typo shipped stale `d1085f9` libraries → "Mismatched TdApi.java" abort).
-* `tgx/tdlib-42e6a52-communities` — the same + **temporary** `source/patches/td-communities.patch` (community API TDLib doesn't expose yet). Rebuild with `tdlib/source/build-patched.sh` (needs `php`; a docker `php:8.4-cli` shim works). App call sites are marked `FORK-TDLIB`; removal steps in `docs/notes/Communities.md`.
+Since the 2026-12 upstream sync the `tdlib` submodule points at **upstream `TGX-Android/tdlib`** (pinned by the superproject; libraries are stored in **git-lfs**, so `git lfs install` before cloning). It is official TDLib with no fork patches: the community API is official now.
+
+`japananimetime/tdlib` (flattened snapshots `tgx/tdlib-*-flat` / `*-communities`, with the temporary `td-communities.patch`) was used before the sync and is kept only for the old branches; nothing on `all-features-combined` needs it.
 
 ## Key Implementation Patterns
 

@@ -5,23 +5,25 @@
 fork    git@github.com:japananimetime/Telegram-X.git   # push here (HTTPS fallback if SSH fails)
 origin  https://github.com/TGX-Android/Telegram-X.git   # upstream, read-only
 ```
-Upstream `origin/main` moves on without us: as of 2026-09-06 afc is 140 commits ahead and 160 behind upstream. Rebasing onto upstream is a project in itself (see [[BRANCH_RECONSTRUCTION_2026-06-13]] for how painful the last one was).
+Upstream `origin/main` was merged in on 2026-12-21 (upstream head of 2026-12-19), see [[Upstream Sync 2026-12]]. Earlier state: as of 2026-09-06 afc was 140 commits ahead and 160 behind.
 
-## The three repos that must stay alive
+## Repos
+Since the 2026-12 upstream sync only **one** fork repo is needed:
+
 | Repo | Branch | Role |
 |---|---|---|
 | `japananimetime/Telegram-X` | `all-features-combined` | the app |
-| `japananimetime/tdlib` (39 MB) | `tgx/tdlib-flat` | TDLib Java bundle for the **rich-messages TdApi** (regenerated from `tdlib/td@cecbf129`), prebuilt `libtdjni.so` for 4 ABIs committed as plain blobs (no LFS, no native TDLib build needed) |
-| `japananimetime/tdlib-utils` | `tgx/td-richmessages-bindings` | `vkryl/td` bindings regenerated for that TdApi, plus `copyOf` helpers |
 
-`.gitmodules` on `all-features-combined` points `tdlib` and `vkryl/td` at these forks; the other 29 submodules (ffmpeg, webrtc, tgcalls, ...) point at upstream `TGX-Android`. `tgcalls`/`webrtc` get two local patches at setup time, see [[Build & Environment]].
+`.gitmodules` on `all-features-combined` points every submodule at upstream, including `tdlib` (`TGX-Android/tdlib`, libraries in git-lfs) and `vkryl/td` (`TGX-Android/tdlib-utils`). `tgcalls`/`webrtc` get two local patches at setup time, see [[Build & Environment]].
 
-> **Trap:** `fork/main` still points its `tdlib` submodule at commit `a6b22173`, which exists in **no** public repo. `main` does not build from a fresh clone. Only `all-features-combined` (and `parity-fixes/2026-06-14`, identical head) is reproducible.
+Kept only for pre-sync branches (`core/upstream-2026-09` and older): `japananimetime/tdlib` (flat snapshots with plain-blob libraries, branches `tgx/tdlib-*`) and `japananimetime/tdlib-utils` (`tgx/td-richmessages-bindings`).
+
+> **Trap:** `fork/main` still points its `tdlib` submodule at commit `a6b22173`, which exists in **no** public repo. `main` does not build from a fresh clone.
 
 ## Branch map (on `fork`)
 | Branch | What it is |
 |---|---|
-| `all-features-combined` | **Product / integration branch.** Head `e33134ba` (2026-06-17). Rule from CLAUDE.md: never commit here directly, merge feature branches in. |
+| `all-features-combined` | **Product / integration branch.** Since 2026-12-21 it is the [[Upstream Sync 2026-12]] tree (upstream main 2026-12-19 + all fork features). Rule from CLAUDE.md: never commit here directly, merge feature branches in. |
 | `parity-fixes/2026-06-14` | Last working branch, already fast-forwarded into afc (same head). |
 | `main` | Old pile: 196 fork commits on top of a Jan-2026 upstream, diverged from afc (merge-base 2026-01-10). Superseded; keep for history only. |
 | `core/tdlib`, `base/tdlib` | The clean core = upstream + TDLib upgrade; feature branches were rebased onto `core/tdlib`. |

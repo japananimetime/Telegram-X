@@ -43,9 +43,8 @@ import org.thunderdog.challegram.util.StringList;
  * belong to it and, for administrators, a few counters. Data arrives through updateCommunity /
  * updateCommunityFullInfo (cached by TdlibCache); getCommunityFullInfo results are fed into the same cache.
  *
- * FORK-TDLIB: chat list editing and the add-chat requests screen now use the official API
- * (formerly tdlib/source/patches/td-communities.patch). The official API has no
- * setCommunityChatIsHidden: visibility is changed through addCommunityChat, see onLongClick.
+ * The official API has no setCommunityChatIsHidden: who can see a chat is chosen when it is added
+ * (addCommunityChat); the server refuses to change it afterwards (PEER_LINK_NOT_MODIFIED).
  */
 public class CommunityController extends RecyclerViewController<CommunityController.Args> implements View.OnClickListener, View.OnLongClickListener, TdlibCache.CommunityDataChangeListener {
   public static class Args {

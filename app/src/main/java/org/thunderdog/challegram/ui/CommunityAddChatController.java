@@ -37,9 +37,6 @@ import tgx.td.ChatId;
 /**
  * Picks a chat to add to a community: supergroups and channels created by the current user and
  * bots owned by them, which don't belong to any community yet.
- *
- * FORK-TDLIB: addCommunityChat comes from tdlib/source/patches/td-communities.patch; switch to the
- * official method once TDLib exposes it.
  */
 public class CommunityAddChatController extends RecyclerViewController<CommunityController.Args> implements View.OnClickListener {
   private static final int CHAT_LIMIT = 1000;
