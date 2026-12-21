@@ -50,7 +50,7 @@
 	branch = yellowbilled
 [submodule "tdlib"]
 	path = tdlib
-	url = https://github.com/japananimetime/tdlib
+	url = https://github.com/TGX-Android/tdlib
 	shallow = true
 	branch = tgx/tdlib-a94b83d-communities
 [submodule "jni-utils"]
