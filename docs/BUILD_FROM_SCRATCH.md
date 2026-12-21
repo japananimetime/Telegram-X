@@ -6,7 +6,7 @@ GitHub fork. Target branch: **`all-features-combined`** (identical to
 
 ## 0. Prerequisites
 
-- JDK 17, Android SDK + NDK (setup script can install the SDK/NDK), CMake, Python, Perl,
+- JDK 25, Android SDK + NDK (setup script can install the SDK/NDK), CMake, Python, Perl, Rust (rustup), git-lfs (`git lfs install`),
   a POSIX shell (Git Bash on Windows).
 - The Telegram **api_id / api_hash** (your secret — not in the repo; get from
   https://my.telegram.org). Without these the app builds but can't connect.
@@ -20,13 +20,13 @@ git checkout all-features-combined
 git submodule update --init --recursive
 ```
 
-All submodules are reachable from public remotes, including the two **forks this build
-depends on** (keep these accounts/repos alive — they are the long pole of recovery):
+All submodules are reachable from public upstream remotes. Since the 2026-12 upstream sync
+no fork submodule is needed:
 
-| Submodule | Remote | Why forked |
+| Submodule | Remote | Notes |
 |---|---|---|
-| `tdlib` | `github.com/japananimetime/tdlib` (branch `tgx/tdlib-flat`) | TDLib with rich-messages API as a **flat snapshot with prebuilt `.so` committed as regular blobs** — no native TDLib build needed |
-| `vkryl/td` | `github.com/japananimetime/tdlib-utils` (branch `tgx/td-richmessages-bindings`) | TDLib Java bindings for the rich-messages API |
+| `tdlib` | `github.com/TGX-Android/tdlib` (upstream, since the 2026-12 sync) | Official TDLib; the prebuilt libraries are in **git-lfs**. The fork `japananimetime/tdlib` flat snapshots are only needed for pre-sync branches |
+| `vkryl/td` | `github.com/TGX-Android/tdlib-utils` (upstream) | TDLib Java bindings; the fork `japananimetime/tdlib-utils` is only needed for pre-sync branches |
 
 `tgcalls` and `webrtc` point at `TGX-Android` (upstream, `production` branch commits) and
 are patched locally — see step 3.
@@ -78,8 +78,8 @@ skip this step.
 ## 4. Build
 
 ```bash
-./gradlew assembleLatestArm64Debug     # arm64 device/emulator debug (most common)
-./gradlew assembleLatestX64Debug       # x86_64 emulator debug
+./gradlew :app:assembleLatestDebug -Pabi=arm64     # arm64 device debug (most common)
+./gradlew :app:assembleLatestDebug -Pabi=x86_64    # x86_64 emulator debug
 ./gradlew assembleUniversalRelease     # signed universal release (needs keystore)
 ```
 

@@ -481,9 +481,6 @@ public class SharedMembersController extends SharedBaseController<DoubleTextWrap
     return false;
   }
 
-  // FORK-TDLIB: now uses the official toggleCommunityMemberIsBanned (formerly setCommunityMemberIsBanned
-  // from tdlib/source/patches/td-communities.patch).
-
   /** Community of this chat if the current user may ban the member there, 0 otherwise. */
   private long getCommunityIdForBan (TdApi.ChatMember member) {
     if (!ChatId.isSupergroup(chatId) || tdlib.isSelfSender(member.memberId) || TD.isCreator(member.status)) {

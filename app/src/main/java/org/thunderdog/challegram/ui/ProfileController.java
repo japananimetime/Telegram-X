@@ -3268,9 +3268,6 @@ public class ProfileController extends ViewController<ProfileController.Args> im
     return false;
   }
 
-  // FORK-TDLIB: getJoinedCommunities / addCommunityChat / removeCommunityChat come from
-  // tdlib/source/patches/td-communities.patch; switch to the official methods once TDLib exposes them.
-
   private boolean isOwnedCommunityCandidate () {
     switch (mode) {
       case Mode.USER:

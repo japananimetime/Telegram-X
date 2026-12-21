@@ -30,9 +30,6 @@ import me.vkryl.core.StringUtils;
 
 /**
  * Pending requests to add chats to a community, for administrators who can edit its chat list.
- *
- * FORK-TDLIB: now uses the official getCommunityAddChatRequests / processCommunityAddChatRequest(s)
- * (formerly from tdlib/source/patches/td-communities.patch).
  */
 public class CommunityAddChatRequestsController extends RecyclerViewController<CommunityController.Args> implements View.OnClickListener {
   private static final int PAGE_SIZE = 100;

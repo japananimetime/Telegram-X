@@ -1,31 +1,26 @@
 # Communities
 
-Telegram **communities** group supergroups, channels and bots under one umbrella (a community is a channel-type object on the server). Branch `feature/communities`, on top of the [[Upstream Sync 2026-09]] core.
+Telegram **communities** group supergroups, channels and bots under one umbrella (a community is a channel-type object on the server). On `all-features-combined` since the [[Upstream Sync 2026-12]].
 
-## TDLib support (and the fork patch)
-Official TDLib `tdlib/td@42e6a52` exposes only `loadCommunityFullInfo`, `createCommunity`, `setCommunityName`, the `community`/`communityFullInfo` objects + updates, `supergroupFullInfo.community_id` / `userFullInfo.community_id` (bots), 3 service messages and `searchMessagesChatTypeFilterCommunity`. The server API (`telegram_api.tl`) already has everything else.
+## TDLib support
+The community API is **official** in the TDLib pinned since the 2026-12 sync; the app uses no fork patch. Functions in use: `getJoinedCommunities`, `getCommunityFullInfo`, `createCommunity`, `deleteCommunity`, `setCommunityName`, `addCommunityChat`, `removeCommunityChat`, `getCommunityAddChatRequests`, `processCommunityAddChatRequest(s)`, `getCommunityAdministrators`, `setCommunityMemberAdministratorRights`, `getCommunityBannedMembers`, `toggleCommunityMemberIsBanned`, `setCommunityPermissions`, `setCommunityNotificationSettings`, `toggleCommunityAreChatsCollapsed`.
 
-**Temporary patch** `tdlib/source/patches/td-communities.patch` (applied by `tdlib/source/build-patched.sh`, built into `japananimetime/tdlib`) adds, following TDLib's own `CommunityManager` style:
+Things learned against the live server:
+- There is no `setCommunityChatIsHidden`. Who can see a chat is chosen in `addCommunityChat`; calling it again for a chat already in the community returns `#400: PEER_LINK_NOT_MODIFIED`, so the app offers no Hide/Show afterwards.
+- `setCommunityMemberAdministratorRights` with all rights false dismisses the administrator.
+- `setCommunityPermissions` needs `canBanMembers`.
+- `Community.areChatsCollapsed` is only stored: TDLib has no chat list for it, the client hides the chats itself (see below).
 
-| td_api function | server method |
-|---|---|
-| `getJoinedCommunities` → `communities` | `communities.getJoinedCommunities` |
-| `addCommunityChat`, `setCommunityChatIsHidden`, `removeCommunityChat` | `communities.togglePeerLink` (visible / hidden / deleted) |
-| `getCommunityAddChatRequests` → `communityAddChatRequests` | `communities.getPeerLinkRequests` |
-| `processCommunityAddChatRequest(s)` | `communities.toggle(All)PeerLinkRequestApproval` |
-| `setCommunityMemberIsBanned` | `communities.toggleParticipantBanned` |
+History: before the sync these calls came from a temporary `td-communities.patch` in the fork `japananimetime/tdlib` (call sites were marked `FORK-TDLIB`). Patch, marker and fork snapshot are no longer used.
 
-Every mutating call reloads the community full info, so `updateCommunityFullInfo` keeps `TdlibCache` current.
-
-### Removing the patch when TDLib ships the API
-1. Delete `tdlib/source/patches/td-communities.patch` (and `build-patched.sh` if nothing else needs it); upgrade TDLib normally.
-2. `grep -rn "FORK-TDLIB" app/src` lists every app call site; rename to the official functions/objects (the compiler will flag all of them once `TdApi.java` no longer has ours).
-3. Not in the patch (still unsupported): community photo/admins editing, `communities.getParticipantJoinedChats`, collapsing a community in the chat list (`dialogCommunity`), leaving a community.
+Not done yet: community photo, search inside a community, per-member joined chats, paging/search of the banned list.
 
 ## App code
 | File | Role |
 |---|---|
-| `ui/CommunityController.java` | community screen: photo/name/role, rename, admin counters, chat list (tap = open, long-press = hide/show/remove for chat-list editors), entry to requests |
+| `ui/CommunityController.java` | community screen: photo/name/role, rename, chats (tap = open / remove), administrators and banned lists, permissions, notifications, "show as one entry", delete, entry to requests |
+| `ui/CommunityMembersController.java` | administrators (edit rights, dismiss) and banned members (unban) |
+| `ui/CommunityAddChatController.java` | pick a chat to add; with no community id it creates a new community |
 | `ui/CommunitiesController.java` | "My communities" (drawer → Communities), `getJoinedCommunities` |
 | `ui/CommunityAddChatRequestsController.java` | pending add-chat requests: approve/decline, all at once |
 | `ui/ProfileController.java` | "Community" row (supergroups, channels, bots in a community); ⋮ Create community / Add to community / Remove from community for owned chats & editable bots |
@@ -34,7 +29,7 @@ Every mutating call reloads the community full info, so `updateCommunityFullInfo
 | `data/DoubleTextWrapper.java` | `setPhoto(ChatPhotoInfo)` for non-chat avatars (community photo) |
 | `telegram/CollapsedCommunities.java` | which communities are collapsed (`areChatsCollapsed`) and which chats they hide; one `getJoinedCommunities` + one `getCommunityFullInfo` per collapsed community, then updates only |
 
-Gotchas: `createCommunity` on a **basic group upgrades it to a supergroup** (the create dialog warns). Adding a chat you can't approve yourself becomes a request to the community admins. There is no server call to list community members/banned users, so bans are issued from a chat's member list.
+Gotchas: `createCommunity` on a **basic group upgrades it to a supergroup** (the create dialog warns). Adding a chat you can't approve yourself becomes a request to the community admins. There is no server call to list community members, so bans and promotions are issued from a chat's member list; banning from the community also removes the person from its chats.
 
 ## Collapsed community = one row in the main chat list
 TDLib only stores `Community.areChatsCollapsed`: chat positions do not change and there is no chat list for it, so the client hides the chats itself.

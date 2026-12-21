@@ -28,9 +28,6 @@ import java.util.ArrayList;
 
 /**
  * Lists the communities joined by the current user.
- *
- * FORK-TDLIB: getJoinedCommunities comes from tdlib/source/patches/td-communities.patch;
- * switch to the official method once TDLib exposes it.
  */
 public class CommunitiesController extends RecyclerViewController<Void> implements View.OnClickListener, TdlibCache.CommunityDataChangeListener {
   private SettingsAdapter adapter;

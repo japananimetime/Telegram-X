@@ -106,12 +106,11 @@ Build (Windows / PowerShell — if you hit a Gradle file-lock/junction error, po
 
 ```powershell
 $env:GRADLE_USER_HOME = "<path-outside-the-repo>\.gradle"
-.\gradlew.bat assembleLatestArm64Debug     # ARM64 device build
-.\gradlew.bat assembleLatestX64Debug       # x86_64 emulator build
-.\gradlew.bat assembleUniversalRelease      # release
+.\gradlew.bat :app:assembleLatestDebug -Pabi=arm64     # ARM64 device build
+.\gradlew.bat :app:assembleLatestDebug -Pabi=x86_64    # x86_64 emulator build
 ```
 
-Outputs land in `app/build/outputs/apk/`, named `Neurogram-X-<version>-<abi>-<type>.apk`.
+Outputs land in `app/build/outputs/apk/latest/<type>/`, named `Neurogram-X-<version>-<abi>-<type>.apk`.
 
 #### ABI flavors
 

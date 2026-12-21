@@ -8,8 +8,8 @@
 | Fork repo | `github.com/japananimetime/Telegram-X` — remote **`fork`** (push here) |
 | Upstream | `github.com/TGX-Android/Telegram-X` — remote `origin`, read-only |
 | Product branch | **`all-features-combined`** (afc). Never commit on it directly: branch off it, merge back. |
-| Companion repos | `japananimetime/tdlib` (`tgx/tdlib-flat`), `japananimetime/tdlib-utils` (`tgx/td-richmessages-bindings`) — see [[Repositories & Branches]] |
-| Dev machine | Windows (PowerShell + Git Bash), JDK 21, wireless ADB to an ARM phone. Linux box has no Android toolchain yet — see [[Build & Environment]] |
+| Companion repos | None needed since the 2026-12 upstream sync: `tdlib` and `vkryl/td` point at upstream `TGX-Android`. `japananimetime/tdlib` and `japananimetime/tdlib-utils` only serve pre-sync branches — see [[Repositories & Branches]] |
+| Dev machine | Windows (PowerShell + Git Bash), JDK 25, MSYS2, ADB to an ARM phone; an emulator sandbox for testing. The Linux laptop builds too — see [[Build & Environment]] |
 | Tracker | MantisBT project 1 (Windows-only MCP). GitHub issues are disabled on the fork — see [[Bug Tracking]] |
 | Local clone (Linux) | `~/Projects/Telegram-X`, checked out on `all-features-combined` |
 
@@ -22,7 +22,8 @@
 - [[Known Issues & Open Items]] — consolidated open list from all audits and handoffs
 - [[Bug Tracking]] and [[bugs/Bug Index]] — how bugs are tracked, one note per bug
 - [[Debugging Playbook]] — adb, logs, finding the code behind a screen
-- [[Upstream Sync 2026-09]] — what upstream Telegram X gained since the fork's base, conflict hot spots, sync options
+- [[Upstream Sync 2026-12]] — the current base: what was merged, what was ported, what is untested
+- [[Upstream Sync 2026-09]] — the previous sync (history)
 
 ## Existing project documents (same folder)
 - [[FORK_REAUDIT_2026-06-13]] — latest full audit, most items resolved; open tail listed inside

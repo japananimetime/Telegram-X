@@ -1,6 +1,36 @@
 # Build & Environment
 
-## Pinned versions (`version.properties`, `gradle/wrapper`)
+## Current setup (after the 2026-12 upstream sync)
+| Thing | Version |
+|---|---|
+| App version | `version.app=1839` |
+| Gradle | 9.9.4 (wrapper) |
+| JDK | **25** (21 no longer builds) |
+| compileSdk / targetSdk | 37 (`android-37.2`) |
+| build-tools | 37.0.0 |
+| NDK | `30.0.16248370` primary, `23.2.8568313` legacy |
+| CMake | 3.22.1 |
+| Rust | 1.99.1 via rustup, Android targets |
+| TDLib | upstream `TGX-Android/tdlib` (git-lfs), official, no fork patches |
+
+```powershell
+$env:JAVA_HOME = "<jdk-25>"; $env:PATH = "$env:JAVA_HOME\bin;$env:PATH"
+$env:GRADLE_USER_HOME = "C:\DevCache\.gradle"       # any stable path outside the repo
+.\gradlew.bat :app:compileLatestDebugJavaWithJavac -Pabi=x86_64   # fast compile check
+.\gradlew.bat :app:assembleLatestDebug -Pabi=arm64               # phone
+.\gradlew.bat :app:assembleLatestDebug -Pabi=x86_64              # emulator
+```
+- The ABI is the `-Pabi=` property; the per-ABI tasks named below (`assembleLatestArm64Debug` …) no longer exist. A release build has not been run since the sync.
+- Outputs: `app/build/outputs/apk/latest/<type>/Neurogram-X-<version>-<abi>-<type>.apk`.
+- Windows needs MSYS2 (`msys2.dir=C:/msys64` in `local.properties`) with `diffutils`, `nasm`, `mingw-w64-ucrt-x86_64-gcc` (the Opus DNN weights step runs gcc).
+- A clone needs `git lfs install` before `git submodule update` (tdlib libraries).
+- After every `git submodule update`, re-apply `app/jni/tgvoip/patches/*.patch` to tgcalls and webrtc (`scripts/setup.sh` does it).
+- Do not switch an old checkout across the sync: stale generated files in `app/src` and in-tree configure output in `app/jni/third_party/{libvpx,ffmpeg}` break the build. Use a clean checkout or `git worktree` (the build's git check accepts a worktree).
+- One Gradle build at a time; `gradlew --stop` afterwards frees several GB.
+
+Everything below this line describes the setup **before** the 2026-10/2026-12 syncs and is kept as history; signing, the experimental flag and the native patches sections still apply.
+
+## Pinned versions before the sync (`version.properties`, `gradle/wrapper`)
 | Thing | Version |
 |---|---|
 | App version | `version.app=1785` |
